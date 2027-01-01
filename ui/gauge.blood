@@ -1,0 +1,334 @@
+/// The run of blood down the right edge that stands in for the scrollbar. Its tip is where you are,
+/// what has dripped off it collects at the bottom, and it reads out how much of fx you've been past.
+/// At the end of the page it runs into the pool there.
+namespace flood
+
+/// Pixels across the canvas. It's wider than the strip, so the pool can spread.
+priv const GAUGE_W: f32 = 132.0
+/// The middle of the run, in pixels from the canvas's left edge.
+priv const RUN_X: f32 = 100.0
+/// Where the tip hangs at the top of the page, and how far above the bottom it stops.
+priv const TIP_TOP: f32 = 54.0
+priv const TIP_LOW: f32 = 74.0
+priv const DROPS: u64 = 3u64
+/// How far down the main run the two thinner ones settle.
+priv const SECOND: f32 = 0.64
+priv const THIRD: f32 = 0.37
+
+@derive(Copy)
+pub enum GaugeMsg {
+    Stage(StageMsg)
+    Scroll(web.ScrollEvent)
+    View(web.Viewport)
+    Page
+    /// The top of the pool at the foot of the page, in pixels from the top of the window.
+    Foot(f32)
+    Down(web.PointerEvent)
+    Move(web.PointerEvent)
+    Up(web.PointerEvent)
+}
+
+/// A drop that has let go: how far down it is, its speed and its size. Size 0 is no drop.
+@derive(Copy, Default)
+priv struct Drop { pub y: f32, pub v: f32, pub r: f32 }
+
+@derive(Default)
+pub struct Gauge {
+    priv stage: Stage
+    priv scroll: f32 = 0.0
+    priv view_w: f32 = 0.0
+    priv view_h: f32 = 0.0
+    priv page_h: f32 = 0.0
+    /// Where the pool at the foot starts, in pixels down the page.
+    priv foot: f32 = 1000000.0
+    priv ring: f32 = 0.0
+    /// The tip and its speed, and two thinner runs that follow it.
+    priv tip: f32 = 0.0
+    priv speed: f32 = 0.0
+    priv second: f32 = 0.0
+    priv third: f32 = 0.0
+    /// The lowest the tip has been lately. What's between the two has been left to dry.
+    priv low: f32 = 0.0
+    priv drops: Vec<Drop>
+    priv wait: f32 = 1.5
+    /// The last splash: seconds since, and how hard.
+    priv since: f32 = 9.0
+    priv hard: f32 = 0.0
+    priv pool: f32 = 0.0
+    /// While the tip is held: where the pointer took hold of it.
+    priv held: Option<f32>
+    /// Hundredths of a MiB on the label.
+    priv read: u32 = 0u32
+}
+
+pub fn gauge_app() -> web.App<Gauge, GaugeMsg> {
+    web.App.new("gauge", gauge_draw, gauge_on).listen(gauge_listen).on_mount(gauge_mount)
+}
+
+priv fn gauge_mount(mut s: Gauge, env: web.Env, mut c: web.Cmds<GaugeMsg>) {
+    s.stage.mount(env)
+    for _i in 0..DROPS { s.drops.push(Drop { y: 0.0, v: 0.0, r: 0.0 }) }
+    c.measure_viewport("view")
+}
+
+priv fn gauge_listen(s: Gauge, mut sub: web.Subs<GaugeMsg>) {
+    sub.scope("stage", { move m => .Stage(m) }) { sub => s.stage.listen(mut sub) }
+    sub.viewport("view") { e => .View(e) }
+    sub.window_scroll { e => .Scroll(e) }
+    // The page can grow without the window changing: fonts arrive, a tab opens.
+    sub.resize("page", .Doc(".page")) { _ => .Page }
+    sub.measured_all("foot") { move r => .Foot(if r.len() > 0u64 { r[0u64].rect.top } else { 1000000.0 }) }
+}
+
+priv fn gauge_draw(s: Gauge, mut v: web.View<GaugeMsg>) {
+    v.div(key: "gauge", class: "gauge") { v =>
+        if s.stage.loaded { v.class("is-live") }
+        if s.held is .Some(_) { v.class("is-held") }
+        s.stage.canvas(mut v, "run")
+        v.cls("span", "gauge__read") { v =>
+            v.attr("aria-hidden", "true")
+            v.tag("b") { v => v.text("${s.read / 100u32}.${if s.read % 100u32 < 10u32 { "0" } else { "" }}${s.read % 100u32}") }
+            v.text(" MiB")
+        }
+        v.div(key: "grip", class: "gauge__grip") { v =>
+            v.on(web.POINTER_DOWN, prevent: true) { e => .Some(.Down(e)) }
+            v.on(web.POINTER_MOVE) { e => .Some(.Move(e)) }
+            v.on(web.POINTER_UP) { e => .Some(.Up(e)) }
+            v.on(web.POINTER_CANCEL) { e => .Some(.Up(e)) }
+        }
+    }
+}
+
+/// How far down the window the pool at the foot of the page starts.
+priv fn Gauge.shore(s: Gauge) -> f32 { s.foot - s.scroll }
+
+/// Pixels the tip can travel, and pixels the page can scroll.
+priv fn Gauge.track(s: Gauge) -> f32 { std.f32.max(s.view_h - TIP_TOP - TIP_LOW, 1.0) }
+priv fn Gauge.range(s: Gauge) -> f32 { std.f32.max(s.page_h - s.view_h, 1.0) }
+priv fn Gauge.part(s: Gauge) -> f32 { std.f32.clamp(s.scroll / s.range(), 0.0, 1.0) }
+
+priv fn gauge_on(mut s: Gauge, move msg: GaugeMsg, mut c: web.Cmds<GaugeMsg>) {
+    match msg {
+        .Stage(m) => {
+            if s.stage.take(m) is .Some(dt) {
+                if s.view_h <= 0.0 { return }
+                let had = s.read
+                if s.move_on(dt) { c.broadcast(DRIP, "${std.f32.max(s.view_w - GAUGE_W + RUN_X, 0.0).to_u32()}") }
+                c.gpu("#run", s.paint())
+                // The reading stays above the pool.
+                let at = std.f32.min(s.tip, s.shore() - 6.0).round().to_i32()
+                c.set_style(.Select(".gauge__read"), "transform", "translateY(${at}px)")
+                if s.stage.loaded && had == s.read { c.skip_draw() }
+                if !s.stage.loaded { c.set_doc_attr("data-gauge", "live") }
+                s.stage.loaded = true
+            }
+        },
+        .View(e) => { s.scroll = e.scroll_y; s.view_w = e.width; s.view_h = e.height; s.page_h = e.scroll_h; s.stage.wake() },
+        .Scroll(e) => { s.scroll = e.top; s.view_h = e.client_h; s.page_h = e.scroll_h; s.stage.wake() },
+        .Page => {
+            c.measure_viewport("view")
+            c.measure_all("foot", ".foot", doc: true)
+        },
+        .Foot(top) => { s.foot = top + s.scroll; s.stage.wake() },
+        .Down(e) => {
+            if e.button != 0u8 { return }
+            c.set_pointer_capture(.Select(".gauge__grip"), e.pointer_id)
+            // Taking hold of the tip keeps it under the pointer. Anywhere else, it comes to you.
+            let off = s.tip - e.y
+            s.held = .Some(if std.f32.abs(off) < 46.0 { off } else { 0.0 })
+            if std.f32.abs(off) >= 46.0 { s.pull(e.y, mut c) }
+        },
+        .Move(e) => {
+            if s.held is .Some(_) { s.pull(e.y, mut c) } else { c.skip_draw() }
+        },
+        .Up(e) => {
+            if s.held is .None { c.skip_draw(); return }
+            s.held = .None
+            c.release_pointer_capture(.Select(".gauge__grip"), e.pointer_id)
+        },
+    }
+}
+
+/// Scrolls the page so the tip goes where the pointer is.
+priv fn Gauge.pull(s: Gauge, y: f32, mut c: web.Cmds<GaugeMsg>) {
+    let .Some(off) = s.held else { return }
+    let part = std.f32.clamp((y + off - TIP_TOP) / s.track(), 0.0, 1.0)
+    c.scroll_to(0.0, part * s.range())
+}
+
+/// Moves everything on by `dt` seconds. True when something went into the pool at the foot.
+priv fn Gauge.move_on(mut s: Gauge, dt: f32) -> bool {
+    let part = s.part()
+    let goal = TIP_TOP + part * s.track()
+    s.read = (part * mib_of(build(0u8).fx) * 100.0 + 0.5).to_u32()
+    if s.stage.calm || s.tip == 0.0 {
+        s.tip = goal; s.second = goal * SECOND; s.third = goal * THIRD; s.low = goal; s.pool = part
+        if s.stage.calm { s.stage.due = false }
+        return false
+    }
+    let shore = s.shore()
+    let fell = false
+    // A heavy drop on a thick thread: it lags a little, runs past, and comes back.
+    let n = 4u32
+    let h = dt / n.to_f32()
+    for _i in 0..n {
+        s.speed += ((goal - s.tip) * 210.0 - s.speed * 23.0) * h
+        s.tip += s.speed * h
+    }
+    s.second += (s.tip * SECOND - s.second) * (1.0 - (-dt * 3.2).exp())
+    s.third += (s.tip * THIRD - s.third) * (1.0 - (-dt * 1.9).exp())
+    s.low = std.f32.max(s.low - dt * 24.0, s.tip)
+    s.pool += (part - s.pool) * (1.0 - (-dt * 2.2).exp())
+    s.since += dt
+    // It lets go of a drop now and then, and more often when it's shaken.
+    s.wait -= dt * (1.0 + std.f32.min(std.f32.abs(s.speed) * 0.004, 3.0))
+    let floor = std.f32.min(s.view_h - s.fill() * 0.8, shore)
+    for k in 0..DROPS {
+        let d = s.drops[k]
+        if d.r <= 0.0 {
+            if s.wait <= 0.0 && floor - s.tip > 50.0 {
+                s.wait = 2.2 + 3.4 * dice((s.stage.time * 60.0).to_i32(), 1, 3u32)
+                s.drops[k] = Drop { y: s.tip + 3.0, v: 30.0 + std.f32.max(s.speed, 0.0) * 0.4, r: 4.4 + 2.2 * dice((s.stage.time * 60.0).to_i32(), 2, 3u32) }
+            }
+            continue
+        }
+        s.drops[k].v = d.v + 1500.0 * dt
+        s.drops[k].y = d.y + s.drops[k].v * dt
+        if s.drops[k].y > floor {
+            s.drops[k].r = 0.0
+            if shore <= s.view_h { fell = true; continue }
+            s.since = 0.0
+            s.hard = std.f32.min(d.r * 1.15 + s.drops[k].v * 0.002, 9.0)
+        }
+    }
+    // The run itself reaches the pool at the end, and keeps it moving.
+    if s.tip > shore {
+        s.ring -= dt
+        if s.ring <= 0.0 { s.ring = 0.3 + 0.5 * dice((s.stage.time * 60.0).to_i32(), 5, 3u32); fell = true }
+    }
+    fell
+}
+
+priv fn mib_of(bytes: u64) -> f32 { bytes.to_f32() / 1048576.0 }
+
+/// How deep the pool in the corner is. It goes under when the one at the foot comes up.
+priv fn Gauge.fill(s: Gauge) -> f32 { (9.0 + 30.0 * s.pool) * (1.0 - std.f32.smoothstep(0.0, 56.0, s.view_h - s.shore())) }
+
+priv fn Gauge.paint(s: Gauge) -> Vec<u8> {
+    let g = web.GpuBuffer.new()
+    if !s.stage.loaded { g.create_frag_program(1u32, "${GLSL_FRAG}${GLSL_KIT}${GLSL_GORE}${GAUGE_FRAG}") }
+    s.stage.begin(mut g, 1u32)
+    g.set_blend(web.GPU_BLEND_NONE)
+    g.uniform_4f("u_tips", s.tip, s.second, s.third, s.low)
+    g.uniform_4f("u_way", RUN_X, std.f32.clamp(s.speed / 1400.0, -1.0, 1.0), TIP_TOP, s.track())
+    g.uniform_1f("u_foot", s.shore())
+    g.uniform_4f("u_pool", s.fill(), s.since, s.hard, if s.held is .Some(_) { 1.0 } else { 0.0 })
+    let names = ["u_drop0", "u_drop1", "u_drop2"]
+    for k in 0..DROPS {
+        let d = s.drops[k]
+        g.uniform_3f(names[k], d.y, d.r, std.f32.min(d.v * 0.0011, 1.2))
+    }
+    g.draw_fullscreen()
+    g.to_vec()
+}
+
+priv const GAUGE_FRAG: str = r"
+uniform vec4 u_tips, u_way, u_pool;
+uniform vec3 u_drop0, u_drop1, u_drop2;
+uniform float u_foot;
+
+float join(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+// The path the blood took. It only depends on the wall.
+float path(float y) { return u_way.x + 3.4 * sin(y * 0.0113 + 1.0) + 1.9 * sin(y * 0.029 + 2.3) + 0.8 * sin(y * 0.067); }
+
+// A run from the top down to `tip`, `wide` pixels to a side, with a bead of `bead` pixels at the end.
+float run(vec2 p, float tip, float off, float wide, float bead) {
+    float u = tip - p.y;
+    float w = wide * (1.0 + 0.26 * (noise(p.y * 0.021 + off * 3.0) - 0.5) + 0.34 * (noise(p.y * 0.055 - u_time * 0.35 + off) - 0.5));
+    // Stretched while it's pulled down, and a thinner neck just above the bead.
+    w *= 1.0 - 0.30 * max(u_way.y, 0.0);
+    w = mix(wide * 0.38, w, smoothstep(10.0, 120.0, u));
+    // It spreads where it comes from, and again where it goes into the pool.
+    w += 16.0 * exp(-p.y / 15.0) + (tip > u_foot ? 9.0 * exp(-max(u_foot - p.y, 0.0) / 7.0) : 0.0);
+    float x = path(p.y) + off * smoothstep(0.0, 130.0, p.y);
+    float body = u > 0.0 ? abs(p.x - x) - w : length(vec2(p.x - x, u)) - w;
+    vec2 q = p - vec2(path(tip) + off * smoothstep(0.0, 130.0, tip), tip - bead * 0.55);
+    // The bead is a drop: round below, drawn out above.
+    q.y *= q.y < 0.0 ? 0.62 - 0.16 * max(u_way.y, 0.0) : 1.0;
+    return join(body, length(q) - bead, 7.0);
+}
+
+float fallen(vec2 p, vec3 d) {
+    if (d.y <= 0.0) return 1e3;
+    vec2 q = p - vec2(path(d.x), d.x);
+    q.y *= q.y < 0.0 ? 1.0 / (1.0 + 1.5 * d.z) : 1.0;
+    return length(q) - d.y;
+}
+
+// Drops left beside the run once it has been past.
+float left_behind(vec2 p) {
+    float n = floor(p.y / 74.0), best = 1e3;
+    for (float k = n - 1.0; k <= n + 1.0; k++) {
+        float y = (k + 0.2 + 0.6 * hash(k + 3.0)) * 74.0;
+        if (y > u_tips.w - 20.0 || y < 60.0 || hash(k * 1.7) < 0.35) continue;
+        float side = hash(k + 11.0) < 0.5 ? -1.0 : 1.0;
+        vec2 q = p - vec2(path(y) + side * (13.0 + 8.0 * hash(k + 5.0)), y);
+        q.y *= q.y < 0.0 ? 0.7 : 1.0;
+        best = min(best, length(q) - (1.1 + 2.0 * hash(k + 23.0)));
+    }
+    return best;
+}
+
+float pool(vec2 p) {
+    if (u_pool.x < 0.5) return 1e3;
+    float x0 = path(u_size.y);
+    // Every splash sends a ring out along the surface.
+    float far = length(vec2(p.x - x0, 7.0));
+    float ring = u_pool.z * exp(-u_pool.y * 2.6) * cos(far * 0.20 - u_pool.y * 17.0) * exp(-far * 0.022) * smoothstep(0.0, 0.05, u_pool.y);
+    vec2 q = vec2(p.x - u_size.x + 8.0, p.y - u_size.y + ring);
+    vec2 r = vec2(64.0 + u_pool.x * 1.15, u_pool.x);
+    return (length(q / r) - 1.0) * r.y * (1.0 + 0.5 * smoothstep(0.0, 1.0, abs(q.x) / r.x));
+}
+
+float blood(vec2 p) {
+    float d = run(p, u_tips.x, 0.0, 9.2, 10.2 + 1.4 * u_pool.w);
+    d = join(d, run(p, u_tips.y, -9.0, 4.0, 5.4), 9.0);
+    d = join(d, run(p, u_tips.z, 9.5, 3.4, 4.6), 9.0);
+    d = min(d, left_behind(p));
+    float low = join(pool(p), fallen(p, u_drop0), 9.0);
+    low = join(join(low, fallen(p, u_drop1), 9.0), fallen(p, u_drop2), 9.0);
+    return join(d, low, 12.0);
+}
+
+void main() {
+    vec2 p = here();
+    vec4 c = vec4(0.0);
+    o = c;
+    float above = inside(p.y - u_foot);
+    if (above == 0.0) return;
+    // One mark for each MiB, and the stain between the tip and the lowest it has been.
+    float y = (p.y - u_way.z) / u_way.w * 7.54;
+    float n = clamp(round(y), 1.0, 7.0);
+    float line = stroke(abs(p.y - (n / 7.54 * u_way.w + u_way.z)), 0.5) * inside(abs(p.x - 128.5) - 3.5);
+    over(c, vec3(0.09, 0.055, 0.055), line);
+    float was = smoothstep(u_tips.x - 20.0, u_tips.x + 10.0, p.y) * inside(p.y - u_tips.w);
+    over(c, vec3(0.040, 0.0010, 0.0014), 0.85 * was * inside(abs(p.x - path(p.y)) - 7.0 - 2.0 * noise(p.y * 0.06)));
+
+    float d = blood(p);
+    // Just enough shadow to lift it off the page.
+    over(c, vec3(0.0), 0.42 * smoothstep(7.0, -3.0, blood(p - vec2(-2.5, 3.5))));
+    float wet = inside(d);
+    if (wet > 0.0) {
+        const float E = 0.75;
+        vec2 away = vec2(blood(p + vec2(E, 0.0)) - blood(p - vec2(E, 0.0)), blood(p + vec2(0.0, E)) - blood(p - vec2(0.0, E))) / (2.0 * E);
+        float full = clamp(-d / 9.5, 0.004, 1.0);
+        float high = sqrt(full * (2.0 - full));
+        vec2 slope = -away * (1.02 - full) / high * 1.15;
+        slope += (vec2(noise(p * vec2(0.14, 0.022) + vec2(0.0, -u_time * 0.30)), noise(p * vec2(0.10, 0.05) + 9.0)) - 0.5) * 0.55 * smoothstep(0.2, 0.9, full);
+        over(c, lit(tilted(slope), 0.14 + 1.15 * high, vec3(0.003)), wet);
+    }
+    o = vec4(shown(c.rgb / max(c.a, 0.001)) * c.a, c.a) * above;
+}"

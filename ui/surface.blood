@@ -1,0 +1,107 @@
+/// A strip of water seen from the side.
+namespace flood
+
+/// Heights along the strip, in CSS pixels, positive up. Waves travel both ways and die out.
+pub struct Surface {
+    pub h: Vec<f32>
+    priv v: Vec<f32>
+    /// Pixels between neighbours.
+    pub dx: f32
+    priv spare: f32
+}
+
+/// Heights in the texture run from `-WAVE_REACH` to `WAVE_REACH`.
+pub const WAVE_REACH: f32 = 96.0
+/// The most columns a strip has.
+pub const WAVE_COLS: u64 = 512u64
+
+priv const STEP: f32 = 0.008333334
+
+pub fn Surface.new(width: f32) -> Surface {
+    let n = std.num.clamp((width / 4.0).to_u64() + 2u64, 32u64, WAVE_COLS)
+    Surface {
+        h: Vec.filled<f32>(n, 0.0),
+        v: Vec.filled<f32>(n, 0.0),
+        dx: width / (n.to_f32() - 1.0),
+        spare: 0.0,
+    }
+}
+
+impl Default for Surface {
+    fn default() -> Self { Surface.new(128.0) }
+}
+
+/// The strip's width in pixels.
+pub fn Surface.width(s: Surface) -> f32 { s.dx * (s.h.len().to_f32() - 1.0) }
+
+/// Keeps the waves and stretches them to a new width.
+pub fn Surface.fit(mut s: Surface, width: f32) {
+    if width < 1.0 || std.f32.abs(s.width() - width) < 0.5 { return }
+    let next = Surface.new(width)
+    let last = next.h.len().to_f32() - 1.0
+    for i in 0..next.h.len() {
+        next.h[i] = s.at(i.to_f32() / last * s.width())
+    }
+    s = move next
+}
+
+/// The height at `x` pixels from the left.
+pub fn Surface.at(s: Surface, x: f32) -> f32 {
+    let last = s.h.len() - 1u64
+    let u = std.f32.clamp(x / s.dx, 0.0, last.to_f32())
+    let i = std.num.min(u.to_u64(), last - 1u64)
+    let f = u - i.to_f32()
+    s.h[i] * (1.0 - f) + s.h[i + 1u64] * f
+}
+
+/// Adds `push` pixels a second of upward speed around `x`, in a bump about `wide` pixels across.
+/// The bump has a trough on each side, so it moves water around without adding any. It has to end
+/// far out for that to hold: cut off at 2.5 instead of 4, the trough is 18% too shallow.
+pub fn Surface.push(mut s: Surface, x: f32, wide: f32, push: f32) {
+    let reach = wide * 4.0
+    let n = s.h.len()
+    let from = std.f32.max((x - reach) / s.dx, 0.0).to_u64()
+    for i in from..n {
+        let u = (i.to_f32() * s.dx - x) / wide
+        if u > 4.0 { return }
+        let u2 = u * u
+        s.v[i] += push * (1.0 - u2) * (-u2 * 0.5).exp()
+    }
+}
+
+/// Moves the water on by `dt` seconds. Waves cross about `speed` pixels a second and lose most of
+/// their height in `1 / damp` seconds.
+pub fn Surface.step(mut s: Surface, dt: f32, speed: f32 = 420.0, damp: f32 = 1.1) {
+    let n = s.h.len()
+    s.spare = std.f32.min(s.spare + dt, 0.05)
+    let c = std.f32.min(speed * STEP / s.dx, 0.9)
+    let pull = c * c / STEP
+    let keep = (-damp * STEP).exp()
+    while s.spare >= STEP {
+        s.spare -= STEP
+        for i in 0..n {
+            let l = s.h[if i > 0u64 { i - 1u64 } else { 0u64 }]
+            let r = s.h[if i + 1u64 < n { i + 1u64 } else { i }]
+            s.v[i] = (s.v[i] + (l + r - 2.0 * s.h[i]) * pull) * keep
+        }
+        for i in 0..n { s.h[i] = std.f32.clamp(s.h[i] + s.v[i] * STEP, -WAVE_REACH, WAVE_REACH) }
+    }
+}
+
+/// The heights plus a slow swell, as one row of texels. `swell` is its height in pixels.
+pub fn Surface.texels(s: Surface, time: f32, swell: f32) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(s.h.len() * 4u64)
+    for i in 0..s.h.len() {
+        let y = s.h[i] + swell_at(i.to_f32() * s.dx, time) * swell
+        push_unit(mut out, y / WAVE_REACH * 0.5 + 0.5)
+    }
+    out
+}
+
+/// A slow swell between about -1 and 1. Long waves travel faster than short ones, as they do on
+/// deep water.
+pub fn swell_at(x: f32, time: f32) -> f32 {
+    (x * 0.0061 - time * 0.52).sin() * 0.52
+        + (x * 0.0134 + time * 0.77 + 1.7).sin() * 0.31
+        + (x * 0.0293 - time * 1.14 + 4.1).sin() * 0.17
+}

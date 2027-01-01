@@ -1,0 +1,82 @@
+/// A grid of numbers over a piece of the page, and how the shaders read it smoothly.
+namespace flood
+
+pub struct Sheet {
+    pub w: u32
+    pub h: u32
+    /// Pixels between neighbours, and where the first one is.
+    pub cell: f32
+    pub x0: f32
+    pub y0: f32
+    pub d: Vec<f32>
+}
+
+impl Default for Sheet {
+    fn default() -> Self { Sheet.new(0.0, 0.0, 8.0, 8.0, 4.0) }
+}
+
+/// A grid of zeros that covers `wide` by `tall` pixels from a corner.
+pub fn Sheet.new(x0: f32, y0: f32, wide: f32, tall: f32, cell: f32) -> Sheet {
+    let w = std.num.max((wide / cell).ceil().to_u32(), 2u32)
+    let h = std.num.max((tall / cell).ceil().to_u32(), 2u32)
+    Sheet { w, h, cell, x0, y0, d: Vec.filled<f32>(w.to_u64() * h.to_u64(), 0.0) }
+}
+
+pub fn Sheet.clear(mut g: Sheet) { for i in 0..g.d.len() { g.d[i] = 0.0 } }
+
+/// The grid as texels: 16 bits of `d / most` in red and green. Blue is 1 where there's something
+/// within two cells, so a shader can skip the rest.
+pub fn Sheet.texels(g: Sheet, most: f32) -> Vec<u8> {
+    let (w, h) = (g.w.to_u64(), g.h.to_u64())
+    let out = Vec.filled<u8>(w * h * 4u64, 0u8)
+    for j in 0..h {
+        for i in 0..w {
+            let d = g.d[j * w + i]
+            if d <= 0.0 { continue }
+            put_unit(mut out, (j * w + i) * 4u64, d / most)
+            let (i0, i1) = (if i > 2u64 { i - 2u64 } else { 0u64 }, std.num.min(i + 2u64, w - 1u64))
+            let (j0, j1) = (if j > 2u64 { j - 2u64 } else { 0u64 }, std.num.min(j + 2u64, h - 1u64))
+            // Only edges have to reach out. Inside, the neighbours mark themselves.
+            out[(j * w + i) * 4u64 + 2u64] = 255u8
+            if i0 == i || j0 == j || i1 == i || j1 == j { continue }
+            out[(j0 * w + i0) * 4u64 + 2u64] = 255u8
+            out[(j0 * w + i) * 4u64 + 2u64] = 255u8
+            out[(j0 * w + i1) * 4u64 + 2u64] = 255u8
+            out[(j * w + i0) * 4u64 + 2u64] = 255u8
+            out[(j * w + i1) * 4u64 + 2u64] = 255u8
+            out[(j1 * w + i0) * 4u64 + 2u64] = 255u8
+            out[(j1 * w + i) * 4u64 + 2u64] = 255u8
+            out[(j1 * w + i1) * 4u64 + 2u64] = 255u8
+        }
+    }
+    out
+}
+
+/// Writes `x`, from 0 to 1, as 16 bits at `at`.
+pub fn put_unit(mut out: Vec<u8>, at: u64, x: f32) {
+    let n = (std.f32.clamp(x, 0.0, 1.0) * 65535.0 + 0.5).to_u32()
+    out[at] = (n >> 8u32).to_u8()
+    out[at + 1u64] = (n & 255u32).to_u8()
+}
+
+/// `smooth_sheet` reads a grid of 16-bit numbers through a cubic B-spline. It returns the value and
+/// its slope, per cell, in x and y. Highlights need the slope to be smooth, and straight lines
+/// between cells would show every one of them.
+pub const GLSL_SHEET: str = r"
+float two_bytes(vec4 t) { return (t.r * 65280.0 + t.g * 255.0) / 65535.0; }
+vec3 smooth_sheet(sampler2D t, vec2 at) {
+    ivec2 last = textureSize(t, 0) - 1;
+    vec2 b = floor(at), f = at - b, g = 1.0 - f;
+    vec4 wx = vec4(g.x * g.x * g.x, 4.0 - 6.0 * f.x * f.x + 3.0 * f.x * f.x * f.x, 4.0 - 6.0 * g.x * g.x + 3.0 * g.x * g.x * g.x, f.x * f.x * f.x) / 6.0;
+    vec4 wy = vec4(g.y * g.y * g.y, 4.0 - 6.0 * f.y * f.y + 3.0 * f.y * f.y * f.y, 4.0 - 6.0 * g.y * g.y + 3.0 * g.y * g.y * g.y, f.y * f.y * f.y) / 6.0;
+    vec4 dx = vec4(-g.x * g.x, 3.0 * f.x * f.x - 4.0 * f.x, 4.0 * g.x - 3.0 * g.x * g.x, f.x * f.x) * 0.5;
+    vec4 dy = vec4(-g.y * g.y, 3.0 * f.y * f.y - 4.0 * f.y, 4.0 * g.y - 3.0 * g.y * g.y, f.y * f.y) * 0.5;
+    vec3 sum = vec3(0.0);
+    for (int j = 0; j < 4; j++) {
+        vec4 r;
+        for (int i = 0; i < 4; i++) r[i] = two_bytes(texelFetch(t, clamp(ivec2(b) + ivec2(i - 1, j - 1), ivec2(0), last), 0));
+        sum += vec3(dot(r, wx) * wy[j], dot(r, dx) * wy[j], dot(r, wx) * dy[j]);
+    }
+    return sum;
+}
+"

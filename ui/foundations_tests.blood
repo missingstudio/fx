@@ -1,0 +1,77 @@
+/// Tests for formatting, the mark's distance field and the water surface.
+namespace flood
+
+test "numbers print the way the page shows them" {
+    assert two(0.88) == "0.88"
+    assert two(9.7) == "9.70"
+    assert two(-1.5) == "-1.50"
+    assert two(-0.001) == "0.00"
+    assert commas(7907168u64) == "7,907,168"
+    assert commas(84000u64) == "84,000"
+    assert commas(1005u64) == "1,005"
+    assert commas(7u64) == "7"
+    assert mib(build(0u8).fx) == "7.54"
+    assert mib(build(1u8).fx) == "14.87"
+    assert mib(build(2u8).fx) == "17.55"
+    assert mib(build(3u8).fx) == "17.97"
+    assert mib(build(0u8).node) == "117.16"
+    assert mib(FRAME_BYTES) == "7.91"
+    assert times(build(0u8).node, build(0u8).fx) == "15.5"
+}
+
+test "the outline is closed and fills the mark's box" {
+    let segs = outline(MARK, 8u32)
+    let (left, right): (f32, f32) = (1000.0, -1000.0)
+    let (top, low): (f32, f32) = (1000.0, -1000.0)
+    let (sx, sy): (f32, f32) = (0.0, 0.0)
+    for s in segs {
+        left = std.f32.min(left, s.b.x)
+        right = std.f32.max(right, s.b.x)
+        top = std.f32.min(top, s.b.y)
+        low = std.f32.max(low, s.b.y)
+        sx += s.b.x - s.a.x
+        sy += s.b.y - s.a.y
+    }
+    assert std.f32.abs(sx) < 0.01 && std.f32.abs(sy) < 0.01
+    assert std.f32.abs(left) < 0.01 && std.f32.abs(right - MARK_W) < 0.01
+    assert std.f32.abs(top) < 0.01 && std.f32.abs(low - 155.75) < 0.01
+}
+
+/// The distance at a whole unit of the mark, from a grid with ten units of room around it.
+priv fn near(f: Field, x: u64, y: u64) -> f32 { f.d[(y + 10u64) * 176u64 + x + 10u64] }
+
+test "the field is negative inside the mark and exact near its edge" {
+    let segs = outline(MARK, 8u32)
+    let f = field(segs, 176u32, 176u32, -10.0, -10.0, 1.0, 8.0)
+    // The middle of the f's stem, the gap between the f and the x, and far outside.
+    assert near(f, 38u64, 80u64) < -3.0
+    assert near(f, 60u64, 100u64) > 3.0
+    assert near(f, 2u64, 2u64) == 8.0
+    // The crossbar's top edge is y = 34.95 there.
+    assert std.f32.abs(near(f, 85u64, 33u64) - 1.95) < 0.05
+    assert f.texels().len() == 176u64 * 176u64 * 4u64
+}
+
+test "a push makes waves that travel, spread and die, and never adds water" {
+    let s = Surface.new(800.0)
+    s.push(400.0, 14.0, -600.0)
+    for _i in 0..30u32 { s.step(0.016) }
+    let total = 0.0
+    let high = 0.0
+    for h in s.h { total += h; high = std.f32.max(high, std.f32.abs(h)) }
+    assert high > 0.5
+    assert std.f32.abs(total) / s.h.len().to_f32() < 0.05
+    for _i in 0..900u32 { s.step(0.016) }
+    for h in s.h { assert std.f32.abs(h) < 0.2 }
+}
+
+test "a surface keeps its waves when the page changes width" {
+    let s = Surface.new(800.0)
+    s.push(400.0, 30.0, 500.0)
+    for _i in 0..4u32 { s.step(0.016) }
+    let was = s.at(400.0)
+    s.fit(400.0)
+    assert std.f32.abs(s.width() - 400.0) < 0.01
+    assert std.f32.abs(s.at(200.0) - was) < 1.0
+    assert s.texels(0.0, 4.0).len() == s.h.len() * 4u64
+}

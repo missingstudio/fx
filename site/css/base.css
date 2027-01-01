@@ -1,0 +1,175 @@
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/geist-mono-italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  /* Red is the only colour. Everything else is a grey with a little of it mixed in. */
+  --ground: #0a090a;
+  --panel: #131011;
+  --line: #2b2425;
+  --bone: #ece4df;
+  --text: #a89f9c;
+  --dim: #857b78;
+  --blood: #d4121e;
+  --stamp: #ee2b37;
+  --red: #ff4650;
+  --deep: #5a070c;
+  /* The run of blood down the right edge that stands in for the scrollbar. */
+  --gutter: 76px;
+  --pad: clamp(20px, 5vw, 56px);
+  --label: 288px;
+  --wide: 1180px;
+  --left: max(var(--pad), (100vw - var(--gutter) - var(--wide)) / 2);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  background: var(--ground);
+  color: var(--text);
+  font: 400 15px/26px "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-feature-settings: "liga" 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+body { margin: 0; overflow-x: hidden; }
+h1, h2, h3, p, pre, ul, ol, dl, dd, figure { margin: 0; padding: 0; font: inherit; }
+p { text-wrap: pretty; }
+a { color: inherit; text-decoration: none; }
+svg { display: block; fill: currentColor; }
+canvas { display: block; width: 100%; height: 100%; }
+.is-gone { visibility: hidden; }
+
+.wrap {
+  width: min(var(--wide), 100vw - var(--pad) - var(--gutter) - 12px);
+  margin-left: var(--left);
+}
+.fx { color: var(--bone); font-weight: 600; letter-spacing: -0.04em; margin-right: 0.04em; }
+.fx i { font-style: italic; }
+.red { color: var(--red); }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 9; padding: 6px 12px; background: var(--stamp); color: var(--ground); }
+.skip:focus { left: 8px; }
+:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+::selection { background: var(--stamp); color: var(--ground); }
+kbd { font: inherit; color: var(--bone); }
+
+/* A word on a smear of blood. */
+.stamp {
+  position: relative;
+  display: inline-block;
+  padding: 0 7px;
+  color: #0b0809;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.stamp__ink { position: absolute; left: 0; top: 1px; width: 100%; height: 24px; overflow: visible; color: var(--stamp); }
+.stamp__word { position: relative; }
+.drip {
+  position: absolute;
+  top: 23px;
+  width: 12px;
+  margin-left: -6px;
+  color: var(--stamp);
+  pointer-events: none;
+  transform-origin: 50% 0;
+  transition: transform 1.4s cubic-bezier(0.3, 0, 0.4, 1);
+}
+a.stamp:hover .drip { transform: scaleY(2.1); transition-duration: 0.7s; }
+
+.away { display: inline-flex; align-items: center; gap: 7px; color: var(--red); }
+.away svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.4; transition: transform 0.2s; }
+.away:hover { color: var(--bone); }
+.away:hover svg { transform: translate(2px, -2px); }
+
+/* Tabs stand on a hairline. The one you're on has bled. */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; }
+.tab {
+  position: relative;
+  padding: 2px 0 9px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  cursor: pointer;
+}
+.tab::before { content: ""; position: absolute; left: 0; right: 0; bottom: 4px; height: 1px; background: var(--line); }
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 27px;
+  height: 14px;
+  background: var(--stamp);
+  clip-path: polygon(0 1px, 30% 0, 62% 1px, 100% 0, 100% 3px, 84% 3.4px, calc(68% + 5px) 4px, calc(68% + 2px) 5px, calc(68% + 1.4px) 9px, calc(68% + 2.2px) 11px, calc(68% + 1.4px) 13px, 68% 13.6px, calc(68% - 1.4px) 13px, calc(68% - 2.2px) 11px, calc(68% - 1.4px) 9px, calc(68% - 2px) 5px, calc(68% - 6px) 3.6px, 30% 3.2px, 0 3.4px);
+  transform: scaleX(0);
+  transform-origin: 0 0;
+  transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.tab:hover { color: var(--text); }
+.tab[aria-selected="true"], .tab[aria-pressed="true"] { color: var(--bone); }
+.tab[aria-selected="true"]::after, .tab[aria-pressed="true"]::after { transform: none; }
+
+.command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 62px;
+  padding: 11px 22px;
+  background: var(--panel);
+}
+/* Two lines fit in the same box as one. */
+.command__text { color: var(--bone); font: inherit; line-height: 20px; overflow-wrap: anywhere; }
+.command__prompt { color: var(--red); user-select: none; }
+.copy { flex: none; padding: 6px 0; border: 0; background: none; color: var(--dim); font: inherit; cursor: pointer; }
+.copy:hover { color: var(--red); }
+.panel { margin-top: 16px; }
+
+/* The run down the right edge. It scrolls the page when it's pulled, so it takes the scrollbar's place,
+   but only once it's there and only for a pointer that can hold it. */
+.gauge { position: fixed; z-index: 5; right: 0; top: 0; bottom: 0; width: 132px; pointer-events: none; }
+.gauge canvas { position: absolute; inset: 0; }
+.gauge__read {
+  position: absolute;
+  top: -30px;
+  right: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 13px;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.gauge__read b { color: var(--text); font-size: 12px; font-weight: 500; }
+.gauge__grip { position: absolute; top: 0; bottom: 0; right: 0; width: 46px; cursor: grab; touch-action: none; }
+.gauge.is-held .gauge__grip { cursor: grabbing; }
+.gauge.is-held .gauge__read b { color: var(--bone); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-gauge="live"] { scrollbar-width: none; }
+  html[data-gauge="live"]::-webkit-scrollbar { display: none; }
+  .gauge.is-live .gauge__grip { pointer-events: auto; }
+  .gauge.is-live .gauge__read { opacity: 1; }
+}
+
+@media (max-width: 760px) {
+  :root { --gutter: 22px; }
+  .gauge { right: -22px; }
+  html { font-size: 14px; line-height: 25px; }
+  .wrap { width: calc(100vw - var(--pad) - var(--gutter) - 8px); }
+  .command { padding: 11px 14px; gap: 14px; }
+}

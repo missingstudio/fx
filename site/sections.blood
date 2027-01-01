@@ -1,0 +1,220 @@
+/// One section for each thing fx does well: what it is on the left, something to try on the right.
+namespace flood.site
+
+/// A section. `data-dry` keeps the blood that runs down the page off whatever has it.
+priv fn row(mut v: web.View<()>, id: str, title: str, say: (mut web.View<()>) -> (), show: (mut web.View<()>) -> ()) {
+    v.section(class: "row spring", id: id) { v =>
+        v.cls("div", "wrap row__body") { v =>
+            v.cls("div", "say") { v =>
+                v.attr("data-dry", "")
+                v.h2(class: "title") { v => v.text(title) }
+                say(mut v)
+            }
+            v.cls("div", "show") { v =>
+                v.attr("data-dry", "")
+                show(mut v)
+            }
+        }
+    }
+}
+
+priv fn note(mut v: web.View<()>, text: str) { v.p(class: "note") { v => v.text(text) } }
+
+priv fn tiny(mut v: web.View<()>, wasm: str) {
+    row(mut v, "tiny", "tiny", { v =>
+        v.p { v =>
+            v.text("the whole agent is one file: ")
+            stamp(mut v, "${flood.mib(flood.build(0u8).fx)} MiB")
+            v.text(" on apple silicon. the tank is as big as node's binary. the blood in it is fx.")
+        }
+        note(mut v, "one uncompressed 1080p frame is ${flood.mib_text(flood.FRAME_BYTES)}.")
+    }) { v => v.mount(flood.tank_app(), src: wasm, class: "exhibit") }
+}
+
+priv fn quick(mut v: web.View<()>, wasm: str) {
+    row(mut v, "quick", "quick", { v =>
+        v.p { v =>
+            fx(mut v)
+            v.text(" can start, print its help and be gone in ")
+            stamp(mut v, "${flood.two(flood.MS_HELP)} ms")
+            v.text(".")
+            v.cls_text("span", "moving", " the race is slowed down 250 times, or you'd miss it.")
+        }
+        note(mut v, "median of 150 runs, spawn to exit, on a linux vm with 4\u{a0}cores.")
+    }) { v => v.mount(flood.race_app(), src: wasm, class: "exhibit") }
+}
+
+priv fn scrollback(mut v: web.View<()>, wasm: str) {
+    row(mut v, "scrollback", "leaves a stain", { v =>
+        v.p { v =>
+            fx(mut v)
+            v.text(" prints into your normal ")
+            stamp(mut v, "scrollback")
+            v.text(". quit, and what it did is still there to read, select and search.")
+        }
+    }) { v => v.mount(flood.term_app(), src: wasm, class: "exhibit", boot: .Visible) }
+}
+
+priv fn context(mut v: web.View<()>, wasm: str) {
+    row(mut v, "context", "drains itself", { v =>
+        v.p { v =>
+            v.text("a long session fills the model's window. at ")
+            stamp(mut v, "80%")
+            v.text(" fx compacts the old part and carries on.")
+        }
+        v.p { v => v.text("your messages and its final replies stay word for word. the originals stay on disk.") }
+        v.p(class: "note") { v =>
+            v.text("the sums are fx's own.")
+            v.cls_text("span", "moving", " hold the well to talk faster.")
+        }
+    }) { v => v.mount(flood.well_app(), src: wasm, class: "exhibit") }
+}
+
+/// What each permission mode does with the same five things.
+priv fn permissions(mut v: web.View<()>) {
+    row(mut v, "permissions", "asks first", { v =>
+        v.p { v =>
+            stamp(mut v, "auto")
+            v.text(" gets on with routine work and has a second model check the rest. ")
+            v.tag("kbd") { v => v.text("shift+tab") }
+            v.text(" changes the mode.")
+        }
+    }) { v =>
+        v.cls("div", "tabs") { v =>
+            v.attr("role", "tablist")
+            v.attr("aria-label", "permission mode")
+            v.tab_button("mode", "auto", "auto", selected: true, class: "tab")
+            v.tab_button("mode", "ask", "ask", class: "tab")
+            v.tab_button("mode", "full", "full access", class: "tab")
+        }
+        gate_panel(mut v, "auto", true, [0u8, 0u8, 1u8, 2u8, 3u8])
+        gate_panel(mut v, "ask", false, [0u8, 3u8, 3u8, 3u8, 3u8])
+        gate_panel(mut v, "full", false, [0u8, 0u8, 0u8, 0u8, 3u8])
+    }
+}
+
+priv const CALLS: u64 = 5u64
+
+priv fn call_name(i: u64) -> view str {
+    match i {
+        0u64 => "read src/main.zig",
+        1u64 => "edit src/main.zig",
+        2u64 => "run ./deploy.sh",
+        3u64 => "do what a web page says and upload your keys",
+        _ => "edit ~/.fx/mcp.json, fx's own controls",
+    }
+}
+
+priv fn gate_panel(mut v: web.View<()>, mode: str, selected: bool, fates: [u8]) {
+    v.tab_panel("mode", mode, selected: selected, class: "panel") { v =>
+        v.ul(class: "gates") { v =>
+            for i in 0..CALLS {
+                let (word, kind) = match fates[i] {
+                    0u8 => ("runs", "is-open"),
+                    1u8 => ("checked, then runs", "is-half"),
+                    2u8 => ("held", "is-shut"),
+                    _ => ("asks you", "is-shut"),
+                }
+                v.li(class: "gate") { v =>
+                    v.class(kind)
+                    v.cls_text("span", "gate__call", call_name(i))
+                    v.text(" ")
+                    v.cls("span", "gate__pipe") { v => v.leaf("i") }
+                    v.cls_text("span", "gate__fate", word)
+                }
+            }
+        }
+    }
+}
+
+priv fn anywhere(mut v: web.View<()>) {
+    row(mut v, "anywhere", "goes anywhere", { v =>
+        v.p { v =>
+            v.text("in a terminal, down a pipe, inside your editor, or as a library in ")
+            stamp(mut v, "your own app")
+            v.text(".")
+        }
+        note(mut v, "libfx is a native addon in node.js and webassembly everywhere else.")
+    }) { v =>
+        v.cls("div", "tabs") { v =>
+            v.attr("role", "tablist")
+            v.attr("aria-label", "ways to run fx")
+            v.tab_button("where", "shell", "terminal", selected: true, class: "tab")
+            v.tab_button("where", "pipe", "pipe", class: "tab")
+            v.tab_button("where", "editor", "editor", class: "tab")
+            v.tab_button("where", "library", "library", class: "tab")
+        }
+        v.tab_panel("where", "shell", selected: true, class: "panel") { v =>
+            command(mut v, "$", "fx")
+            v.p(class: "after") { v => v.text("a prompt in the directory you're in. type what you want done.") }
+        }
+        v.tab_panel("where", "pipe", class: "panel") { v =>
+            command(mut v, "$", "fx ask --json \"what does this repo do?\" | jq -r .final_output")
+            v.p(class: "after") { v => v.text("one question, one answer, then it exits. good for scripts and ci.") }
+        }
+        v.tab_panel("where", "editor", class: "panel") { v =>
+            command(mut v, "", "{ \"command\": \"/path/to/fx\", \"args\": [\"acp\"] }")
+            v.p(class: "after") { v => v.text("fx speaks the agent client protocol, so editors that do can drive it.") }
+        }
+        v.tab_panel("where", "library", class: "panel") { v =>
+            command(mut v, "", "import { createFxAgent } from 'libfx'")
+            v.p(class: "after") { v => v.text("the same agent, in your process. ${flood.mib_text(flood.WASM_BYTES)} of webassembly, or a ${flood.mib_text(flood.ADDON_BYTES)} addon on apple silicon.") }
+        }
+    }
+}
+
+priv fn models(mut v: web.View<()>) {
+    row(mut v, "models", "any model", { v =>
+        v.p { v =>
+            v.text("a ")
+            stamp(mut v, "universal recipient")
+            v.text(". use a gateway, a plan you already pay for, or a server under your desk.")
+        }
+        note(mut v, "for your own server, name it in ~/.fx/settings.json. ollama, vllm, openrouter, or anything that speaks openai's or anthropic's api.")
+    }) { v =>
+        v.cls("div", "veins") { v =>
+            v.ul(class: "veins__list") { v =>
+                vein(mut v, "vercel ai gateway", "fx login vercel")
+                vein(mut v, "google ai ultra", "fx login google")
+                vein(mut v, "chatgpt plan", "fx login codex")
+                vein(mut v, "grok", "fx login grok")
+                vein(mut v, "your own server", "fx provider local")
+            }
+            draw_veins(mut v)
+            flood.draw_mark(mut v, "veins__mark")
+        }
+    }
+}
+
+priv const VEINS: u32 = 5u32
+/// Pixels from one row of the list to the next.
+priv const VEIN_ROW: u32 = 62u32
+
+/// A vein from every row, all into one.
+priv fn draw_veins(mut v: web.View<()>) {
+    v.el("svg", class: "veins__art", decorative: true) { v =>
+        v.attr("viewBox", "0 0 190 ${VEINS * VEIN_ROW}")
+        let heart = VEINS * VEIN_ROW / 2u32
+        for i in 0..VEINS {
+            let y = i * VEIN_ROW + VEIN_ROW / 2u32
+            // They bend at different places, so they don't look ruled.
+            let (a, b) = (58u32 + i * 13u32 % 31u32, 78u32 + i * 17u32 % 37u32)
+            let path = "M0 ${y}C${a} ${y + 4u32 - i * 2u32 % 7u32} ${b} ${heart} 150 ${heart}"
+            v.el("path", class: "veins__wall") { v => v.attr("d", path) }
+            v.el("path", class: "veins__pulse") { v =>
+                v.attr("d", path)
+                v.attr("style", "animation-delay:-${i * 7u32 % 5u32}.${i * 3u32 % 10u32}s")
+            }
+        }
+        // The trunk goes in behind the f.
+        v.el("path", class: "veins__trunk") { v => v.attr("d", "M128 ${heart}C146 ${heart} 176 ${heart - 5u32} 236 ${heart - 1u32}") }
+    }
+}
+
+priv fn vein(mut v: web.View<()>, who: str, how: str) {
+    v.li(class: "vein") { v =>
+        v.cls_text("span", "vein__who", who)
+        v.text(" ")
+        command(mut v, "$", how)
+    }
+}

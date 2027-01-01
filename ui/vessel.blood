@@ -1,0 +1,103 @@
+/// Blood in a glass seen from the side: what the tank and the reservoir share.
+namespace flood
+
+/// Something falling into a vessel. A size of 0 is nothing.
+@derive(Copy, Default)
+pub struct Fall { pub x: f32, pub y: f32, pub v: f32, pub r: f32 }
+
+pub const FALLS: u64 = 3u64
+/// Pixels a second each second.
+pub const FALL_G: f32 = 1500.0
+
+/// Blood poured in from the top. `head` is how far its front has come, `tail` its end, in pixels.
+@derive(Copy, Default)
+pub struct Jet { pub x: f32, pub head: f32, pub tail: f32, pub v_head: f32, pub v_tail: f32, pub on: bool }
+
+/// Moves the jet on. True while blood is arriving at `floor`.
+pub fn Jet.step(mut j: Jet, dt: f32, floor: f32) -> bool {
+    if j.on {
+        if j.tail > 0.0 { j = Jet { x: j.x, head: 0.0, tail: 0.0, v_head: 90.0, v_tail: 90.0, on: true } }
+        j.v_head += FALL_G * dt
+        j.head = std.f32.min(j.head + j.v_head * dt, floor + 30.0)
+    } else if j.head > j.tail {
+        if j.head < floor { j.v_head += FALL_G * dt; j.head = std.f32.min(j.head + j.v_head * dt, floor + 30.0) }
+        j.v_tail += FALL_G * dt
+        j.tail += j.v_tail * dt
+        if j.tail >= floor { j = Jet { x: j.x, head: 0.0, tail: 0.0, v_head: 90.0, v_tail: 90.0, on: false } }
+    }
+    j.head >= floor && j.head > j.tail
+}
+
+pub fn put_falls(mut g: web.GpuBuffer, falls: [Fall], j: Jet) {
+    let names = ["u_fall0", "u_fall1", "u_fall2"]
+    for k in 0..FALLS {
+        let f = if k < falls.len() { falls[k] } else { Fall { x: 0.0, y: 0.0, v: 0.0, r: 0.0 } }
+        g.uniform_4f(names[k], f.x, f.y, f.r, std.f32.min(f.v * 0.0010, 1.0))
+    }
+    g.uniform_3f("u_jet", j.x, j.head, j.tail)
+}
+
+/// `vessel(p, top)` is the distance to the blood, where `top` is the height of its surface at rest,
+/// in pixels from the top of the canvas. `filled(c, p, top)` paints it over `c`.
+pub const GLSL_VESSEL: str = r"
+uniform sampler2D u_waves;
+uniform vec4 u_fall0, u_fall1, u_fall2;
+uniform vec3 u_jet;
+uniform vec2 u_strip;
+
+float two(vec4 t) { return (t.r * 65280.0 + t.g * 255.0) / 65535.0; }
+// Pixels the surface stands above its resting height at x.
+float wave(float x) {
+    float n = float(textureSize(u_waves, 0).x), at = clamp(x / u_strip.x, 0.0, 1.0) * (n - 1.0);
+    float i = floor(at), f = at - i, g = 1.0 - f;
+    vec4 w = vec4(g * g * g, 4.0 - 6.0 * f * f + 3.0 * f * f * f, 4.0 - 6.0 * g * g + 3.0 * g * g * g, f * f * f) / 6.0;
+    vec4 h;
+    for (int k = 0; k < 4; k++) h[k] = two(texelFetch(u_waves, ivec2(int(clamp(i + float(k) - 1.0, 0.0, n - 1.0)), 0), 0));
+    return (dot(h, w) * 2.0 - 1.0) * u_strip.y;
+}
+float meet(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+float falling(vec2 p, vec4 d) {
+    if (d.z <= 0.0) return 1e3;
+    vec2 q = p - d.xy;
+    q.y *= q.y < 0.0 ? 1.0 / (1.0 + 1.4 * d.w) : 1.0;
+    return length(q) - d.z;
+}
+// The distance to the middle of a pour that has come from `tail` to `head`. Its ends are round, but
+// the top one only once it has let go.
+float poured(float off, float y, float head, float tail) {
+    float from = tail > 0.0 ? tail + 6.0 : -40.0;
+    return length(vec2(off, y - clamp(y, from, max(head - 7.0, from))));
+}
+float vessel(vec2 p, float top) {
+    float d = top - wave(p.x) - p.y;
+    if (u_jet.y > u_jet.z) {
+        float w = 6.0 / sqrt(1.0 + max(p.y, 0.0) * 0.006) * (0.80 + 0.40 * noise(p.y * 0.035 - u_time * 9.0));
+        // It's wide where it comes over the edge, and heavy at the front.
+        if (u_jet.z <= 0.0) w += 15.0 * exp(-max(p.y, 0.0) / 4.5);
+        w += 2.6 * smoothstep(16.0, 3.0, abs(p.y - u_jet.y + 8.0));
+        d = meet(d, poured(p.x - u_jet.x - 2.2 * sin(p.y * 0.021 - u_time * 5.0), p.y, u_jet.y, u_jet.z) - w, 14.0);
+    }
+    d = meet(d, falling(p, u_fall0), 10.0);
+    d = meet(d, falling(p, u_fall1), 10.0);
+    return meet(d, falling(p, u_fall2), 10.0);
+}
+void filled(inout vec4 c, vec2 p, float top) {
+    float d = vessel(p, top);
+    float wet = inside(d);
+    if (wet <= 0.0) return;
+    const float E = 0.75;
+    vec2 away = vec2(vessel(p + vec2(E, 0.0), top) - vessel(p - vec2(E, 0.0), top), vessel(p + vec2(0.0, E), top) - vessel(p - vec2(0.0, E), top)) / (2.0 * E);
+    float full = clamp(-d / 10.0, 0.004, 1.0);
+    float high = sqrt(full * (2.0 - full));
+    vec2 slope = -away * (1.02 - full) / high * 1.1;
+    slope += (vec2(noise(p * vec2(0.020, 0.045) + vec2(u_time * 0.20, 0.0)), noise(p * vec2(0.016, 0.055) + vec2(9.0, u_time * 0.16))) - 0.5) * 0.20 * smoothstep(0.3, 1.0, full);
+    float under = max(-d - 10.0, 0.0);
+    vec3 blood = lit(tilted(slope), 0.16 + 1.15 * high + under * 0.012, vec3(0.004));
+    // Slow clouds, where it turns over.
+    blood *= 1.0 + 0.55 * (noise(p * vec2(0.0062, 0.021) + vec2(u_time * 0.05, -u_time * 0.07)) - 0.5) * smoothstep(0.0, 26.0, under);
+    over(c, blood, wet);
+}
+"

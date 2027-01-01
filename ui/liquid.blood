@@ -1,0 +1,298 @@
+/// Thick liquid as a few thousand soft beads. They push apart when crowded, pull together when not,
+/// and drag each other along, which is enough to pour, pool, hang and drip.
+///
+/// The method is double density relaxation, from Clavet, Beaudoin and Poulin, "Particle-based
+/// Viscoelastic Fluid Simulation" (2005), with both sides of a pair moved at once.
+namespace flood
+
+pub const MOST_BEADS: u64 = 2200u64
+
+/// How a liquid behaves. Lengths are in units of `reach`, so it looks the same at any size.
+@derive(Copy)
+pub struct Body {
+    /// Pixels at which two beads stop noticing each other.
+    pub reach: f32 = 14.0
+    /// How crowded a bead likes to be. Higher packs them tighter.
+    pub rest: f32 = 1.35
+    /// How hard crowded beads push, and how hard they refuse to overlap.
+    pub stiff: f32 = 950.0
+    pub near: f32 = 2600.0
+    /// How much of a neighbour's speed a bead takes on in a second.
+    pub thick: f32 = 15.0
+    /// Pull towards a wall that's within reach, as a multiple of gravity.
+    pub cling: f32 = 1.1
+    /// The part of its speed along a wall that a touching bead loses in a step.
+    pub drag: f32 = 0.10
+    /// Pixels a second each second.
+    pub gravity: f32 = 900.0
+}
+
+@derive(Copy)
+priv struct Pair { pub a: u32, pub b: u32 }
+
+pub struct Liquid {
+    pub x: Vec<f32>
+    pub y: Vec<f32>
+    pub vx: Vec<f32>
+    pub vy: Vec<f32>
+    priv px: Vec<f32>
+    priv py: Vec<f32>
+    /// How crowded each bead was in the last step. A bead by itself has 0.
+    pub crowd: Vec<f32>
+    priv tight: Vec<f32>
+    priv pairs: Vec<Pair>
+    priv starts: Vec<u32>
+    priv order: Vec<u32>
+    /// How much blood is left in each bead. It's 1 when the bead is added.
+    pub mark: Vec<f32>
+}
+
+impl Default for Liquid {
+    fn default() -> Self {
+        Liquid {
+            x: [], y: [], vx: [], vy: [], px: [], py: [], crowd: [], tight: [], pairs: [], starts: [], order: [],
+            mark: [],
+        }
+    }
+}
+
+pub fn Liquid.len(s: Liquid) -> u64 { s.x.len() }
+
+/// Adds a bead, unless there are too many.
+pub fn Liquid.add(mut s: Liquid, x: f32, y: f32, vx: f32, vy: f32) {
+    if s.x.len() >= MOST_BEADS { return }
+    s.x.push(x); s.y.push(y); s.vx.push(vx); s.vy.push(vy)
+    s.px.push(x); s.py.push(y)
+    s.crowd.push(0.0); s.tight.push(0.0); s.mark.push(1.0)
+}
+
+/// Takes a bead out. The last one takes its place, so go through them from the end.
+pub fn Liquid.take(mut s: Liquid, i: u64) {
+    take_at(mut s.x, i); take_at(mut s.y, i)
+    take_at(mut s.vx, i); take_at(mut s.vy, i)
+    take_at(mut s.px, i); take_at(mut s.py, i)
+    take_at(mut s.crowd, i); take_at(mut s.tight, i)
+    take_at(mut s.mark, i)
+}
+
+priv fn take_at(mut v: Vec<f32>, i: u64) {
+    let last = v.len() - 1u64
+    v[i] = v[last]
+    v.truncate(last)
+}
+
+pub fn Liquid.clear(mut s: Liquid) {
+    s.x.clear(); s.y.clear(); s.vx.clear(); s.vy.clear(); s.px.clear(); s.py.clear()
+    s.crowd.clear(); s.tight.clear(); s.mark.clear(); s.pairs.clear()
+}
+
+/// Squares one reach wide, laid over the liquid.
+@derive(Copy)
+priv struct Squares { pub left: f32, pub top: f32, pub size: f32, pub cols: u64, pub rows: u64 }
+
+priv fn Squares.of(q: Squares, x: f32, y: f32) -> u64 {
+    let c = std.num.min(((x - q.left) / q.size).to_u64(), q.cols - 1u64)
+    let r = std.num.min(((y - q.top) / q.size).to_u64(), q.rows - 1u64)
+    r * q.cols + c
+}
+
+/// Finds every pair within reach, by sorting the beads into squares one reach wide.
+priv fn Liquid.find_pairs(mut s: Liquid, reach: f32) {
+    s.pairs.clear()
+    let n = s.x.len()
+    if n == 0u64 { return }
+    let (left, top): (f32, f32) = (1000000.0, 1000000.0)
+    let (right, low): (f32, f32) = (-1000000.0, -1000000.0)
+    for i in 0..n {
+        left = std.f32.min(left, s.x[i]); right = std.f32.max(right, s.x[i])
+        top = std.f32.min(top, s.y[i]); low = std.f32.max(low, s.y[i])
+    }
+    let cols = std.num.min(((right - left) / reach).to_u64() + 1u64, 400u64)
+    let rows = std.num.min(((low - top) / reach).to_u64() + 1u64, 400u64)
+    let cells = cols * rows
+    s.starts.clear()
+    for _i in 0..=cells { s.starts.push(0u32) }
+    let squares = Squares { left, top, size: reach, cols, rows }
+    for i in 0..n { s.starts[squares.of(s.x[i], s.y[i])] += 1u32 }
+    let sum = 0u32
+    for c in 0..=cells { sum += s.starts[c]; s.starts[c] = sum }
+    s.order.clear()
+    for _i in 0..n { s.order.push(0u32) }
+    for i in 0..n {
+        let c = squares.of(s.x[i], s.y[i])
+        s.starts[c] -= 1u32
+        s.order[s.starts[c].to_u64()] = i.to_u32()
+    }
+    let far = reach * reach
+    for r in 0..rows {
+        for c in 0..cols {
+            let here = r * cols + c
+            let (from, to) = (s.starts[here], s.starts[here + 1u64])
+            if from == to { continue }
+            for k in from..to {
+                let a = s.order[k.to_u64()]
+                let (ax, ay) = (s.x[a.to_u64()], s.y[a.to_u64()])
+                // The rest of this square, then the squares to the right and below.
+                s.near_in(a, ax, ay, k + 1u32, to, far)
+                if c + 1u64 < cols { s.near_in(a, ax, ay, s.starts[here + 1u64], s.starts[here + 2u64], far) }
+                if r + 1u64 < rows {
+                    let under = here + cols
+                    let first = if c > 0u64 { under - 1u64 } else { under }
+                    let last = if c + 1u64 < cols { under + 2u64 } else { under + 1u64 }
+                    s.near_in(a, ax, ay, s.starts[first], s.starts[last], far)
+                }
+            }
+        }
+    }
+}
+
+priv fn Liquid.near_in(mut s: Liquid, a: u32, ax: f32, ay: f32, from: u32, to: u32, far: f32) {
+    for k in from..to {
+        let b = s.order[k.to_u64()]
+        let (dx, dy) = (s.x[b.to_u64()] - ax, s.y[b.to_u64()] - ay)
+        if dx * dx + dy * dy < far { s.pairs.push(Pair { a, b }) }
+    }
+}
+
+/// Moves the liquid on by `dt` seconds, around `solid` and `blocks` if there are any. `skin` is how
+/// far, in pixels, beads may sink into a wall: they're in front of it, so they can cover its edge.
+pub fn Liquid.step(mut s: Liquid, dt: f32, o: Body, solid: Option<Solid>, blocks: [Block], skin: f32) {
+    let n = s.x.len()
+    if n == 0u64 { return }
+    let reach = o.reach
+    // Neighbours share their speed.
+    let share = std.f32.min(o.thick * dt, 0.45)
+    for p in s.pairs {
+        let (a, b) = (p.a.to_u64(), p.b.to_u64())
+        if a >= n || b >= n { continue }
+        let (dx, dy) = (s.x[b] - s.x[a], s.y[b] - s.y[a])
+        let q = (dx * dx + dy * dy).sqrt() / reach
+        if q >= 1.0 { continue }
+        let k = share * (1.0 - q) * 0.5
+        let (ux, uy) = ((s.vx[b] - s.vx[a]) * k, (s.vy[b] - s.vy[a]) * k)
+        s.vx[a] += ux; s.vy[a] += uy
+        s.vx[b] -= ux; s.vy[b] -= uy
+    }
+    let most = reach * 0.45 / dt
+    for i in 0..n {
+        s.vy[i] += o.gravity * dt
+        s.vx[i] = std.f32.clamp(s.vx[i], -most, most)
+        s.vy[i] = std.f32.clamp(s.vy[i], -most, most)
+        s.px[i] = s.x[i]; s.py[i] = s.y[i]
+        s.x[i] += s.vx[i] * dt; s.y[i] += s.vy[i] * dt
+        s.crowd[i] = 0.0; s.tight[i] = 0.0
+    }
+    s.find_pairs(reach)
+    for p in s.pairs {
+        let (a, b) = (p.a.to_u64(), p.b.to_u64())
+        let (dx, dy) = (s.x[b] - s.x[a], s.y[b] - s.y[a])
+        let w = 1.0 - (dx * dx + dy * dy).sqrt() / reach
+        let w2 = w * w
+        s.crowd[a] += w2; s.crowd[b] += w2
+        s.tight[a] += w2 * w; s.tight[b] += w2 * w
+    }
+    let d2 = dt * dt * reach
+    for p in s.pairs {
+        let (a, b) = (p.a.to_u64(), p.b.to_u64())
+        let (dx, dy) = (s.x[b] - s.x[a], s.y[b] - s.y[a])
+        let long = std.f32.max((dx * dx + dy * dy).sqrt(), 0.01)
+        let w = std.f32.max(1.0 - long / reach, 0.0)
+        let push = (s.crowd[a] + s.crowd[b] - 2.0 * o.rest) * o.stiff + (s.tight[a] + s.tight[b]) * o.near * w
+        let move_by = std.f32.clamp(d2 * push * w * 0.5, -reach * 0.1, reach * 0.1) / long
+        s.x[a] -= dx * move_by; s.y[a] -= dy * move_by
+        s.x[b] += dx * move_by; s.y[b] += dy * move_by
+    }
+    for i in 0..n {
+        let (loss, touch): (f32, bool) = match solid {
+            .Some(w) => s.meet(i, w.at(s.x[i], s.y[i]), o, skin, dt),
+            .None => (0.0, false),
+        }
+        for b in blocks {
+            if s.y[i] < b.top - 2.0 * reach || s.y[i] > b.low + reach { continue }
+            let (l, t) = s.meet(i, b.at(s.x[i], s.y[i]), o, skin, dt)
+            if t { loss = l; touch = true }
+        }
+        s.vx[i] = (s.x[i] - s.px[i]) / dt
+        s.vy[i] = (s.y[i] - s.py[i]) / dt
+        if touch { s.vx[i] *= 1.0 - loss; s.vy[i] *= 1.0 - loss }
+    }
+}
+
+/// Keeps bead `i` out of a wall, and holds it there a little. `near` is how far the wall is and the
+/// way straight out of it.
+priv fn Liquid.meet(mut s: Liquid, i: u64, near: (f32, f32, f32), o: Body, skin: f32, dt: f32) -> (f32, bool) {
+    let (d, nx, ny) = near
+    let gap = d + skin
+    if gap < 0.0 {
+        s.x[i] -= nx * gap; s.y[i] -= ny * gap
+        return (o.drag, true)
+    }
+    let hold = o.reach * 0.9
+    if gap < hold {
+        let pull = o.cling * o.gravity * (1.0 - gap / hold) * dt * dt
+        s.x[i] -= nx * pull; s.y[i] -= ny * pull
+    }
+    (0.0, false)
+}
+
+/// A solid shape in pixels: a distance field with a place and a scale.
+@derive(Copy)
+pub struct Solid { pub field: view Field, pub x: f32, pub y: f32, pub unit: f32 }
+
+/// The distance to the shape at a point, and the direction straight away from it.
+pub fn Solid.at(w: Solid, x: f32, y: f32) -> (f32, f32, f32) {
+    let f = w.field
+    let (u, v) = (((x - w.x) / w.unit - f.x0) / f.step, ((y - w.y) / w.unit - f.y0) / f.step)
+    let (most_u, most_v) = (f.w.to_f32() - 2.001, f.h.to_f32() - 2.001)
+    if u < 0.0 || v < 0.0 || u > most_u || v > most_v { return (f.reach * w.unit, 0.0, -1.0) }
+    let (i, j) = (u.to_u64(), v.to_u64())
+    let (fu, fv) = (u - i.to_f32(), v - j.to_f32())
+    let row = f.w.to_u64()
+    let (a, b) = (f.d[j * row + i], f.d[j * row + i + 1u64])
+    let (c, d) = (f.d[(j + 1u64) * row + i], f.d[(j + 1u64) * row + i + 1u64])
+    let gx = (b - a) * (1.0 - fv) + (d - c) * fv
+    let gy = (c - a) * (1.0 - fu) + (d - b) * fu
+    let long = std.f32.max((gx * gx + gy * gy).sqrt(), 0.0001)
+    let dist = (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
+    (dist * w.unit, gx / long, gy / long)
+}
+
+/// A solid box with corners that blood can run round.
+@derive(Copy, Default)
+pub struct Block { pub left: f32, pub top: f32, pub right: f32, pub low: f32 }
+
+priv const CORNER: f32 = 9.0
+
+/// The distance to the box at a point, and the direction straight away from it.
+pub fn Block.at(b: Block, x: f32, y: f32) -> (f32, f32, f32) {
+    let (cx, cy) = ((b.left + b.right) * 0.5, (b.top + b.low) * 0.5)
+    let (u, v) = (std.f32.abs(x - cx) - (b.right - b.left) * 0.5 + CORNER, std.f32.abs(y - cy) - (b.low - b.top) * 0.5 + CORNER)
+    let (sx, sy): (f32, f32) = (if x < cx { -1.0 } else { 1.0 }, if y < cy { -1.0 } else { 1.0 })
+    if u > 0.0 && v > 0.0 {
+        let long = std.f32.max((u * u + v * v).sqrt(), 0.0001)
+        return (long - CORNER, sx * u / long, sy * v / long)
+    }
+    if u > v { (u - CORNER, sx, 0.0) } else { (v - CORNER, 0.0, sy) }
+}
+
+/// Adds the beads to a grid of thickness: each one is a soft bump `wide` pixels across its radius.
+pub fn Liquid.splat(s: Liquid, mut g: Sheet, wide: f32) {
+    let r = wide / g.cell
+    let r2 = r * r
+    let (cols, rows) = (g.w.to_i32(), g.h.to_i32())
+    for k in 0..s.x.len() {
+        let (cx, cy) = ((s.x[k] - g.x0) / g.cell, (s.y[k] - g.y0) / g.cell)
+        if cx < -r || cy < -r || cx > g.w.to_f32() + r || cy > g.h.to_f32() + r { continue }
+        let (i0, i1) = (std.num.max((cx - r).ceil().to_i32(), 0), std.num.min((cx + r).floor().to_i32(), cols - 1))
+        let (j0, j1) = (std.num.max((cy - r).ceil().to_i32(), 0), std.num.min((cy + r).floor().to_i32(), rows - 1))
+        for j in j0..=j1 {
+            let dy = j.to_f32() - cy
+            let row = j.to_u64() * g.w.to_u64()
+            for i in i0..=i1 {
+                let dx = i.to_f32() - cx
+                let w = 1.0 - (dx * dx + dy * dy) / r2
+                if w > 0.0 { g.d[row + i.to_u64()] += s.mark[k] * w * w }
+            }
+        }
+    }
+}

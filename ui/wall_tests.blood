@@ -1,0 +1,59 @@
+/// Tests for the wall that blood runs down.
+namespace flood
+
+/// A wall 240 pixels wide with one wound near the top, run for `steps` steps.
+priv fn bled(blocks: [Block], steps: u32) -> Wall {
+    let w = Wall.new(240.0, 600.0)
+    w.blocks = blocks.to_vec()
+    w.wounds.push(Wound { x: 120.0, y: 10.0, strong: 46.0, wide: 24.0, seed: 3u32 })
+    for _i in 0..steps { w.step(0.0, 600.0) }
+    w
+}
+
+test "a wound runs a long way down the wall and leaves a trail" {
+    let w = bled([], 360u32)
+    let low: f32 = 0.0
+    for j in 0..w.rows { for i in 0..w.cols { if w.wet[j * w.cols + i] > 0.05 { low = j.to_f32() * WALL_CELL } } }
+    assert low > 200.0
+}
+
+test "blood goes round a box and never into it" {
+    let box = Block { left: 70.0, top: 120.0, right: 170.0, low: 260.0 }
+    let w = bled([box], 600u32)
+    let past = false
+    for i in 0..w.blood.len() {
+        let (d, _, _) = box.at(w.blood.x[i], w.blood.y[i])
+        assert d > -2.5
+        if w.blood.y[i] > box.low { past = true }
+    }
+    for j in 0..w.rows {
+        for i in 0..w.cols {
+            let (x, y) = ((i.to_f32() + 0.5) * WALL_CELL, (j.to_f32() + 0.5) * WALL_CELL)
+            let (d, _, _) = box.at(x, y)
+            // A trail is nine pixels to a side, and text starts twenty in from the box's edge.
+            if d < -14.0 { assert w.wet[j * w.cols + i] == 0.0 }
+            if y > box.low + 20.0 && w.wet[j * w.cols + i] > 0.05 { past = true }
+        }
+    }
+    assert past
+}
+
+test "a wall can be set, and cleaned" {
+    let w = bled([], 240u32)
+    assert w.blood.len() > 0u64
+    let was = w.thickness(0u64, 100u64)
+    w.set(0.0, 400.0)
+    assert w.blood.len() == 0u64
+    let now = w.thickness(0u64, 100u64)
+    for k in 0..now.d.len() { assert std.f32.abs(now.d[k] - was.d[k]) < 0.001 }
+    w.wipe()
+    for d in w.thickness(0u64, 100u64).d { assert d == 0.0 }
+    assert w.wounds[0].age <= 0.0
+}
+
+test "a wall off screen doesn't change" {
+    let w = bled([], 120u32)
+    let was = w.wet.clone()
+    for _i in 0..30u32 { w.step(5000.0, 5900.0) }
+    for k in 0..was.len() { assert w.wet[k] == was[k] }
+}

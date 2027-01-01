@@ -1,0 +1,27 @@
+/// Writes the static site: one page, its stylesheet, fonts and the islands' Wasm module.
+Package {
+    name: "flood.site"
+    src: "."
+    entry: "flood.site.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "flood" }
+        Dep {
+            name: "web"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood-web.git"
+                rev: "8c85c3e72a82c64792a0ede1a312526b9948f596"
+                path: "pkg/web"
+            }
+        }
+        Dep {
+            name: "web.build"
+            source: .Git {
+                url: "https://github.com/anomalyco/blood-web.git"
+                rev: "8c85c3e72a82c64792a0ede1a312526b9948f596"
+                path: "pkg/web/build"
+            }
+            caps: [.Fs, .Stdio]
+        }
+    ]
+}

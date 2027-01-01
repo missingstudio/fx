@@ -1,0 +1,37 @@
+/// Number formatting. Everything goes through integers, which keeps the decimal conversion tables
+/// out of the Wasm module.
+namespace flood
+
+/// `x` rounded to two decimals: `7.54`.
+pub fn two(x: f32) -> str {
+    let n = (std.f32.abs(x) * 100.0 + 0.5).to_u64()
+    let rest = n % 100u64
+    "${if x < 0.0 && n > 0u64 { "-" } else { "" }}${n / 100u64}.${if rest < 10u64 { "0" } else { "" }}${rest}"
+}
+
+/// `n` with commas: `7,907,168`.
+pub fn commas(n: u64) -> str {
+    if n < 1000u64 { return "$n" }
+    let rest = n % 1000u64
+    let pad = if rest < 10u64 { "00" } else if rest < 100u64 { "0" } else { "" }
+    "${commas(n / 1000u64)},${pad}${rest}"
+}
+
+/// Hundredths of a mebibyte in `bytes`, rounded to the nearest.
+priv fn mib_hundredths(bytes: u64) -> u64 { (bytes * 100u64 + 524288u64) / 1048576u64 }
+
+/// `bytes` in mebibytes to two decimals, without the unit.
+pub fn mib(bytes: u64) -> str {
+    let n = mib_hundredths(bytes)
+    let rest = n % 100u64
+    "${n / 100u64}.${if rest < 10u64 { "0" } else { "" }}${rest}"
+}
+
+/// `mib` with its unit, which stays on the same line as the number.
+pub fn mib_text(bytes: u64) -> str { "${mib(bytes)}\u{a0}MiB" }
+
+/// How many times `small` goes into `big`, to one decimal.
+pub fn times(big: u64, small: u64) -> str {
+    let n = (big * 10u64 + small / 2u64) / small
+    "${n / 10u64}.${n % 10u64}"
+}

@@ -1,0 +1,172 @@
+/// The fx mark: its outline, and a distance field of it for the shaders.
+namespace flood
+
+/// The outline in hundredths of a unit, from the logo on fx.sh. The x stands on the line y = 12000
+/// and the f's tail hangs 3600 below it, which is why the page's waterline is there.
+pub const MARK: str = "M7165 0C7694 0 8314 142 8679 307L8885 401L8384 1863L8144 1775C7866 1672 7570 1580 7225 1580C6874 1580 6655 1656 6484 1832C6299 2023 6139 2364 5999 2976L5890 3485L7543 3485L9419 3495L9445 3495L9460 3517L11261 6163L13050 3495L15463 3495L12544 7674L15586 11975L13309 11975L13294 11955L7490 4048L7311 4940L5583 4940L3945 12721C3769 13571 3495 14284 3054 14787C2603 15301 1996 15575 1210 15575C794 15575 451 15511 167 15411L0 15352L0 13718L66 13740L329 13828C594 13916 817 13980 1090 13980C1229 13980 1346 13953 1449 13898C1552 13843 1644 13760 1728 13644C1906 13399 2048 13013 2166 12467L3752 4940L2363 4940L2552 3944L2580 3935L4058 3447L4191 2864C4428 1821 4753 1094 5247 632C5750 161 6389 0 7165 0ZM10775 9908L9383 12025L6830 12025L9476 8202L10775 9908Z"
+
+/// The mark's width and waterline, in units.
+pub const MARK_W: f32 = 155.86
+pub const MARK_LINE: f32 = 120.0
+
+@derive(Copy, Eq, Show)
+pub struct P { pub x: f32, pub y: f32 }
+
+/// A straight piece of an outline.
+@derive(Copy, Eq, Show)
+pub struct Seg { pub a: P, pub b: P }
+
+/// Reads the integers out of a path, one command at a time.
+priv struct Reader { src: str, at: u64 }
+
+priv fn Reader.skip(mut r: Reader) {
+    while r.at < r.src.len() {
+        let c = r.src.byte(r.at)
+        if c != ' ' && c != ',' { return }
+        r.at += 1
+    }
+}
+
+priv fn Reader.more(mut r: Reader) -> bool {
+    r.skip()
+    r.at < r.src.len()
+}
+
+priv fn Reader.int(mut r: Reader) -> f32 {
+    r.skip()
+    let sign: f32 = 1.0
+    if r.at < r.src.len() && r.src.byte(r.at) == '-' { sign = -1.0; r.at += 1 }
+    let n = 0u32
+    while r.at < r.src.len() {
+        let c = r.src.byte(r.at)
+        if c < '0' || c > '9' { break }
+        n = n * 10u32 + (c - '0').to_u32()
+        r.at += 1
+    }
+    sign * n.to_f32() / 100.0
+}
+
+priv fn Reader.point(mut r: Reader) -> P {
+    let x = r.int()
+    let y = r.int()
+    P { x, y }
+}
+
+/// The outline as straight pieces, `per_curve` of them for each curve. Reads `M`, `L`, `C` and `Z`
+/// with absolute integer coordinates.
+pub fn outline(path: str, per_curve: u32) -> Vec<Seg> {
+    let out: Vec<Seg> = []
+    let r = Reader { src: path.clone(), at: 0u64 }
+    let first = P { x: 0.0, y: 0.0 }
+    let here = first
+    while r.more() {
+        let c = r.src.byte(r.at)
+        r.at += 1
+        if c == 'M' {
+            here = r.point()
+            first = here
+        } else if c == 'L' {
+            let to = r.point()
+            out.push(Seg { a: here, b: to })
+            here = to
+        } else if c == 'C' {
+            let (b, d, to) = (r.point(), r.point(), r.point())
+            let was = here
+            for i in 1..=per_curve {
+                let t = i.to_f32() / per_curve.to_f32()
+                let now = cubic(here, b, d, to, t)
+                out.push(Seg { a: was, b: now })
+                was = now
+            }
+            here = to
+        } else if c == 'Z' {
+            if here != first { out.push(Seg { a: here, b: first }) }
+            here = first
+        }
+    }
+    out
+}
+
+priv fn cubic(a: P, b: P, c: P, d: P, t: f32) -> P {
+    let u = 1.0 - t
+    let (k0, k1, k2, k3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+    P { x: a.x * k0 + b.x * k1 + c.x * k2 + d.x * k3, y: a.y * k0 + b.y * k1 + c.y * k2 + d.y * k3 }
+}
+
+/// A grid of signed distances to an outline, in units: negative inside, and never beyond `reach`.
+pub struct Field {
+    pub w: u32
+    pub h: u32
+    /// The grid's top left corner, and the distance between neighbours.
+    pub x0: f32
+    pub y0: f32
+    pub step: f32
+    pub reach: f32
+    pub d: Vec<f32>
+}
+
+/// Measures every grid point near the outline exactly, and clamps the rest to `reach`.
+pub fn field(segs: [Seg], w: u32, h: u32, x0: f32, y0: f32, step: f32, reach: f32) -> Field {
+    let cells = w.to_u64() * h.to_u64()
+    let d = Vec.filled<f32>(cells, reach * reach)
+    for s in segs {
+        let (dx, dy) = (s.b.x - s.a.x, s.b.y - s.a.y)
+        let long = std.f32.max(dx * dx + dy * dy, 0.000001)
+        let left = cell_of(std.f32.min(s.a.x, s.b.x) - reach, x0, step, w)
+        let right = cell_of(std.f32.max(s.a.x, s.b.x) + reach, x0, step, w)
+        let top = cell_of(std.f32.min(s.a.y, s.b.y) - reach, y0, step, h)
+        let low = cell_of(std.f32.max(s.a.y, s.b.y) + reach, y0, step, h)
+        for j in top..=low {
+            let py = y0 + j.to_f32() * step - s.a.y
+            let row = j.to_u64() * w.to_u64()
+            for i in left..=right {
+                let px = x0 + i.to_f32() * step - s.a.x
+                let t = std.f32.clamp((px * dx + py * dy) / long, 0.0, 1.0)
+                let (ex, ey) = (px - dx * t, py - dy * t)
+                let near = ex * ex + ey * ey
+                let at = row + i.to_u64()
+                if near < d[at] { d[at] = near }
+            }
+        }
+    }
+    for i in 0..cells { d[i] = d[i].sqrt() }
+    // A point is inside when a line from the left crosses the outline an odd number of times.
+    let cuts: Vec<f32> = []
+    for j in 0..h {
+        let y = y0 + j.to_f32() * step
+        cuts.clear()
+        for s in segs {
+            if (s.a.y <= y) == (s.b.y <= y) { continue }
+            cuts.push(s.a.x + (y - s.a.y) / (s.b.y - s.a.y) * (s.b.x - s.a.x))
+        }
+        let row = j.to_u64() * w.to_u64()
+        for i in 0..w {
+            let x = x0 + i.to_f32() * step
+            let odd = false
+            for c in cuts { if c < x { odd = !odd } }
+            let at = row + i.to_u64()
+            if odd { d[at] = -d[at] }
+        }
+    }
+    Field { w, h, x0, y0, step, reach, d }
+}
+
+priv fn cell_of(at: f32, from: f32, step: f32, n: u32) -> u32 {
+    std.f32.clamp((at - from) / step, 0.0, n.to_f32() - 1.0).to_u32()
+}
+
+/// The field as an RGBA texture: 16 bits of distance in red and green, where 0.5 is the edge.
+pub fn Field.texels(f: Field) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(f.d.len() * 4u64)
+    for d in f.d { push_unit(mut out, d / f.reach * 0.5 + 0.5) }
+    out
+}
+
+/// Writes `x`, from 0 to 1, as one texel with 16 bits in red and green.
+pub fn push_unit(mut out: Vec<u8>, x: f32) {
+    let n = (std.f32.clamp(x, 0.0, 1.0) * 65535.0 + 0.5).to_u32()
+    out.push((n >> 8u32).to_u8())
+    out.push((n & 255u32).to_u8())
+    out.push(0u8)
+    out.push(255u8)
+}

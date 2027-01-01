@@ -1,0 +1,43 @@
+.hero { position: relative; z-index: 1; min-height: max(100svh, 800px); --shore: calc(100% - 176px); }
+.hero__blood, .scene { position: absolute; inset: 0; }
+.scene canvas { position: absolute; inset: 0; }
+.scene__mark {
+  --size: min(43vw, 620px, (100svh - 176px) * 0.86);
+  position: absolute;
+  width: var(--size);
+  height: auto;
+  overflow: visible;
+  color: var(--bone);
+  right: calc(var(--left) + var(--gutter) - 26px);
+  /* The mark's baseline, 120 units down a box 155.86 units wide, stands at the shore. */
+  top: calc(var(--shore) - var(--size) * 0.77);
+}
+/* still.css brings it back where there's no canvas to replace it. */
+.scene.is-live .scene__mark { opacity: 0; }
+.hero__copy { position: relative; pointer-events: none; }
+.hero__copy a, .hero__copy button, .hero__copy code, .hero__copy p { pointer-events: auto; }
+.bar { display: flex; gap: 34px; align-items: center; padding-top: 46px; width: max-content; }
+.logo { height: 38px; color: var(--bone); }
+.bar__mark:hover .logo { color: var(--stamp); }
+.bar__nav { display: flex; gap: 22px; color: var(--dim); }
+.bar__link:hover { color: var(--bone); }
+.hero__text { width: min(540px, 46vw); margin-top: 74px; }
+.lead { color: var(--bone); line-height: 30px; }
+.lead + .lead { margin-top: 14px; }
+.warn { margin-top: 24px; }
+.install { margin-top: 34px; }
+.hero__links { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 22px; }
+
+@media (max-width: 1100px) {
+  .hero { min-height: 1080px; }
+  .hero__text { width: 100%; max-width: 560px; }
+  .scene__mark { --size: min(70vw, 440px); }
+}
+@media (max-width: 760px) {
+  .bar { gap: 22px; padding-top: 28px; }
+  .logo { height: 32px; }
+  .bar__nav { gap: 15px; }
+  .hero__text { margin-top: 44px; }
+  .hero { min-height: 1040px; --shore: calc(100% - 150px); }
+  .scene__mark { --size: 76vw; right: calc(var(--gutter) + 8px); }
+}

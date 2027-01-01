@@ -1,0 +1,223 @@
+/// Blood running down a wall: beads that stick when they're alone and run when they're crowded, go
+/// round whatever is in the way, and leave a trail that dries behind them.
+///
+/// The wall can be much longer than the screen. Beads only live near the part that's being looked
+/// at; what they leave behind stays for the whole length.
+namespace flood
+
+/// Pixels to a cell of the trail.
+pub const WALL_CELL: f32 = 4.0
+/// Seconds in a step.
+pub const WALL_STEP: f32 = 0.0166667
+/// Most beads at once. Wounds stop when they'd go over.
+priv const WALL_BEADS: u64 = 1150u64
+/// How far a bead's blood reaches, and the trail it leaves, in pixels.
+priv const BEAD_R: f32 = 12.5
+priv const TRAIL_R: f32 = 9.0
+/// The thickest the shader is told about.
+pub const WALL_MOST: f32 = 6.0
+
+/// Somewhere blood wells up from.
+@derive(Copy)
+pub struct Wound {
+    pub x: f32
+    pub y: f32
+    /// Beads in a second when it's at its worst, and how many pixels of the cut they come out of.
+    pub strong: f32
+    pub wide: f32 = 15.0
+    pub seed: u32
+    /// Seconds since it was first seen, and beads still owed.
+    pub age: f32 = 0.0
+    pub owed: f32 = 0.0
+}
+
+pub struct Wall {
+    pub blood: Liquid
+    pub blocks: Vec<Block>
+    pub wounds: Vec<Wound>
+    pub cols: u64
+    pub rows: u64
+    /// How thick the trail is, and how much of it has dried on.
+    pub wet: Vec<f32>
+    pub dried: Vec<f32>
+    /// Rows with any trail on them.
+    priv used: Vec<bool>
+    priv rng: u32
+}
+
+impl Default for Wall {
+    fn default() -> Self { Wall.new(8.0, 8.0) }
+}
+
+pub fn Wall.new(wide: f32, tall: f32) -> Wall {
+    let cols = (wide / WALL_CELL).ceil().to_u64() + 1u64
+    let rows = (tall / WALL_CELL).ceil().to_u64() + 1u64
+    Wall {
+        blood: Default.default(), blocks: [], wounds: [], cols, rows,
+        wet: Vec.filled<f32>(cols * rows, 0.0), dried: Vec.filled<f32>(cols * rows, 0.0),
+        used: Vec.filled<bool>(rows, false), rng: 91u32,
+    }
+}
+
+/// Reach, stiffness and so on for blood on a wall. It's the same liquid as in the hero, held back.
+priv fn wall_body() -> Body {
+    Body { reach: 13.0, rest: 1.35, stiff: 430.0, near: 1300.0, thick: 13.0, cling: 0.55, drag: 0.02, gravity: 880.0 }
+}
+
+/// Moves everything between `from` and `to` pixels down the wall on by one step.
+pub fn Wall.step(mut s: Wall, from: f32, to: f32) {
+    let dt = WALL_STEP
+    for k in 0..s.wounds.len() { s.bleed(k, from, to) }
+    // The wall holds on to a bead by itself. Beads in a crowd slide over each other, so a full drop
+    // runs, and it runs best where the wall is wet already.
+    for i in 0..s.blood.len() {
+        let (x, y) = (s.blood.x[i], s.blood.y[i])
+        let wet = s.trail_at(x, y)
+        let rough = value_noise(x * 0.031, y * 0.017, 5u32)
+        let crowd = s.blood.crowd[i]
+        let grip = 190.0 * (0.35 + 1.3 * rough) * (1.0 - 0.62 * std.f32.min(wet * 1.8, 1.0))
+        let hold = 1.0 / (1.0 + dt * grip / (1.0 + 7.0 * crowd * crowd))
+        let drift = (value_noise(x * 0.012, y * 0.0075, 11u32) - 0.5) * 760.0
+        s.blood.vx[i] = (s.blood.vx[i] + drift * dt) * hold
+        s.blood.vy[i] *= hold
+    }
+    s.blood.step(dt, wall_body(), .None, s.blocks, 1.0)
+    s.smear(from, to)
+}
+
+/// Lets out what a wound owes. It comes in surges, hardest just after it opens.
+priv fn Wall.bleed(mut s: Wall, k: u64, from: f32, to: f32) {
+    let w = s.wounds[k]
+    if w.y < from || w.y > to { return }
+    let t = w.age
+    let surge = std.f32.smoothstep(0.50, 0.78, value_noise(t * 0.23 + part_of(w.seed) * 40.0, 0.5, w.seed))
+    let first = std.f32.smoothstep(0.0, 0.5, t) * (1.0 - std.f32.smoothstep(1.2, 2.6, t))
+    s.wounds[k].age = t + WALL_STEP
+    s.wounds[k].owed = w.owed + w.strong * std.f32.max(first, 0.72 * surge) * WALL_STEP
+    while s.wounds[k].owed >= 1.0 {
+        s.wounds[k].owed -= 1.0
+        if s.blood.len() >= WALL_BEADS { continue }
+        let (a, b) = (roll(mut s.rng) - 0.5, roll(mut s.rng) - 0.5)
+        s.blood.add(w.x + a * w.wide, w.y + b * 4.0, 0.0, 20.0)
+        // It wets the cut to either side, less and less.
+        let half = 14.0 + w.wide * 0.9
+        for n in 0..9u32 {
+            let off = n.to_f32() / 4.0 - 1.0
+            s.brush(w.x + off * half, w.y, 0.50 * (1.0 - off * off))
+        }
+    }
+}
+
+priv fn part_of(n: u32) -> f32 { dice(n.to_i32(), 3, 17u32) }
+
+priv fn Wall.trail_at(s: Wall, x: f32, y: f32) -> f32 {
+    if x < 0.0 || y < 0.0 { return 0.0 }
+    let (i, j) = ((x / WALL_CELL).to_u64(), (y / WALL_CELL).to_u64())
+    if i >= s.cols || j >= s.rows { return 0.0 }
+    s.wet[j * s.cols + i]
+}
+
+/// Beads leave a trail and get smaller for it. The trail thins and dries on.
+priv fn Wall.smear(mut s: Wall, from: f32, to: f32) {
+    let n = s.blood.len()
+    for k in 0..n {
+        let i = n - 1u64 - k
+        let (x, y) = (s.blood.x[i], s.blood.y[i])
+        let speed = (s.blood.vx[i] * s.blood.vx[i] + s.blood.vy[i] * s.blood.vy[i]).sqrt()
+        // Dry wall takes more than wet wall, and a bead that has stopped dries where it is.
+        let cost = speed * WALL_STEP / (700.0 + 2600.0 * std.f32.min(s.trail_at(x, y) * 1.6, 1.0))
+        s.blood.mark[i] -= cost + if speed < 7.0 { WALL_STEP / 16.0 } else { 0.0 }
+        if s.blood.mark[i] <= 0.08 || y > to + 160.0 || y < from - 120.0 || x < -30.0 || x > s.cols.to_f32() * WALL_CELL + 30.0 {
+            s.blood.take(i)
+            continue
+        }
+        s.brush(x, y, 0.56 * std.f32.min(s.blood.mark[i] * 1.6, 1.0))
+    }
+    let (j0, j1) = (std.f32.max(from / WALL_CELL, 0.0).to_u64(), std.num.min((to / WALL_CELL).ceil().to_u64(), s.rows))
+    for j in j0..j1 {
+        if !s.used[j] { continue }
+        let any = false
+        for at in (j * s.cols)..((j + 1u64) * s.cols) {
+            let (wet, dried) = (s.wet[at], s.dried[at])
+            if wet <= 0.0 && dried <= 0.0 { continue }
+            any = true
+            s.dried[at] = std.f32.max(dried - 0.00030, std.f32.min(wet * 1.7, 1.0))
+            s.wet[at] = if wet > 0.004 { wet * 0.9966 - 0.0002 } else { 0.0 }
+        }
+        s.used[j] = any
+    }
+}
+
+/// Wets the wall around a point, to `much` at its middle.
+priv fn Wall.brush(mut s: Wall, x: f32, y: f32, much: f32) {
+    let r = TRAIL_R / WALL_CELL
+    let (cx, cy) = (x / WALL_CELL - 0.5, y / WALL_CELL - 0.5)
+    let (i0, i1) = (std.num.max((cx - r).ceil().to_i32(), 0), std.num.min((cx + r).floor().to_i32(), s.cols.to_i32() - 1))
+    let (j0, j1) = (std.num.max((cy - r).ceil().to_i32(), 0), std.num.min((cy + r).floor().to_i32(), s.rows.to_i32() - 1))
+    for j in j0..=j1 {
+        s.used[j.to_u64()] = true
+        for i in i0..=i1 {
+            let (u, v) = (i.to_f32() - cx, j.to_f32() - cy)
+            let q = 1.0 - (u * u + v * v) / (r * r)
+            if q <= 0.0 { continue }
+            let at = j.to_u64() * s.cols + i.to_u64()
+            s.wet[at] = std.f32.max(s.wet[at], much * (1.0 - (1.0 - q) * (1.0 - q)))
+        }
+    }
+}
+
+/// How thick the blood is at every cell of rows `from` up to `to`: the trail, and the beads on it.
+pub fn Wall.thickness(s: Wall, from: u64, to: u64) -> Sheet {
+    let y0 = from.to_f32() * WALL_CELL
+    let g = Sheet.new(0.5 * WALL_CELL, y0 + 0.5 * WALL_CELL, s.cols.to_f32() * WALL_CELL, (to - from).to_f32() * WALL_CELL, WALL_CELL)
+    let cells = std.num.min(g.d.len(), (std.num.min(to, s.rows) - from) * s.cols)
+    for k in 0..cells { g.d[k] = s.wet[from * s.cols + k] }
+    s.blood.splat(mut g, BEAD_R)
+    g
+}
+
+/// Turns every bead into part of the trail, right where it is. That's how a still picture is kept.
+pub fn Wall.set(mut s: Wall, from: f32, to: f32) {
+    let first = (std.f32.max(from - 120.0, 0.0) / WALL_CELL).to_u64()
+    let last = std.num.min(((to + 180.0) / WALL_CELL).ceil().to_u64(), s.rows)
+    if first >= last { return }
+    let g = s.thickness(first, last)
+    for j in first..last {
+        for i in 0..s.cols {
+            let d = g.d[(j - first) * g.w.to_u64() + i]
+            s.wet[j * s.cols + i] = d
+            if d > 0.0 { s.used[j] = true }
+        }
+    }
+    s.blood.clear()
+}
+
+/// Cleans the wall. Its wounds stay, and are fresh again.
+pub fn Wall.wipe(mut s: Wall) {
+    s.blood.clear()
+    for k in 0..s.wet.len() { s.wet[k] = 0.0; s.dried[k] = 0.0 }
+    for j in 0..s.rows { s.used[j] = false }
+    for k in 0..s.wounds.len() {
+        s.wounds[k].age = -2.2 * part_of(s.wounds[k].seed + 7u32)
+        s.wounds[k].owed = 0.0
+    }
+}
+
+/// The same as texels: 16 bits of thickness, whether it's worth a look, and what has dried on.
+pub fn Wall.texels(s: Wall, from: u64, to: u64) -> Vec<u8> {
+    let out = s.thickness(from, to).texels(WALL_MOST)
+    let w = s.cols
+    let last = std.num.min(to, s.rows)
+    for j in from..last {
+        if !s.used[j] { continue }
+        for i in 0..w {
+            let dried = s.dried[j * w + i]
+            if dried <= 0.0 { continue }
+            let at = ((j - from) * w + i) * 4u64
+            if at + 3u64 >= out.len() { continue }
+            out[at + 2u64] = 255u8
+            out[at + 3u64] = (std.f32.min(dried, 1.0) * 255.0 + 0.5).to_u8()
+        }
+    }
+    out
+}

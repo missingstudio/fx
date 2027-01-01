@@ -1,0 +1,68 @@
+/// Tests for the simulations: the film on the mark's face, the beads, and the pool.
+namespace flood
+
+priv fn film_total(f: Film) -> f32 {
+    let t: f32 = 0.0
+    for d in f.d { t += d }
+    t
+}
+
+test "a film runs down and keeps every drop while it's wet" {
+    let f = Film.new(24u64, 120u64, 4.0, 3u32)
+    for i in 8..14u64 { f.pour(i, 2u64, 2.5) }
+    let was = film_total(f)
+    for _i in 0..60u32 { f.step(0u64, 120u64) }
+    // Drying takes a little from the thinnest parts, and nothing else does.
+    let now = film_total(f)
+    assert now <= was && now > was * 0.9
+    let low = 0u64
+    for j in 0..120u64 { for i in 0..24u64 { if f.d[j * 24u64 + i] > 0.1 { low = j } } }
+    assert low > 8u64
+}
+
+test "a dry wall holds a thin film back" {
+    let f = Film.new(24u64, 60u64, 4.0, 3u32)
+    for i in 8..14u64 { f.pour(i, 2u64, 0.2) }
+    for _i in 0..240u32 { f.step(0u64, 60u64) }
+    for j in 5..60u64 { for i in 0..24u64 { assert f.d[j * 24u64 + i] == 0.0 } }
+}
+
+test "beads come to rest on a ledge without going through it" {
+    // A wide slab, 20 units down.
+    let box: Vec<Seg> = []
+    let corners = [P { x: 0.0, y: 20.0 }, P { x: 100.0, y: 20.0 }, P { x: 100.0, y: 40.0 }, P { x: 0.0, y: 40.0 }]
+    for i in 0..4u64 { box.push(Seg { a: corners[i], b: corners[(i + 1u64) % 4u64] }) }
+    let f = field(box, 120u32, 60u32, -10.0, -10.0, 1.0, 8.0)
+    let s = Liquid.default()
+    for i in 0..60u64 { s.add(50.0 + (i % 6u64).to_f32() * 3.0 - 7.5, 12.0 - (i / 6u64).to_f32() * 3.0, 0.0, 0.0) }
+    let o = Body { reach: 6.0 }
+    for _i in 0..360u32 { s.step(1.0 / 120.0, o, .Some(Solid { field: f, x: 0.0, y: 0.0, unit: 1.0 }), [], 0.0) }
+    assert s.len() == 60u64
+    let fast: f32 = 0.0
+    for i in 0..s.len() {
+        if s.x[i] > 0.0 && s.x[i] < 100.0 && s.y[i] < 30.0 { assert s.y[i] < 20.6 }
+        fast = std.f32.max(fast, std.f32.abs(s.vx[i]))
+    }
+    assert fast < 60.0
+}
+
+test "taking a bead out keeps the others" {
+    let s = Liquid.default()
+    for i in 0..5u64 { s.add(i.to_f32(), 0.0, 0.0, 0.0) }
+    s.take(1u64)
+    assert s.len() == 4u64
+    assert s.x[1] == 4.0 && s.x[3] == 3.0
+}
+
+test "rings on the pool spread and then die" {
+    let p = Pool.new(600.0, 60.0)
+    p.hit(300.0, 30.0, 8.0, -40.0)
+    for _i in 0..20u32 { p.step(0.016) }
+    let high: f32 = 0.0
+    for d in p.d { high = std.f32.max(high, std.f32.abs(d)) }
+    assert high > 0.02
+    for _i in 0..600u32 { p.step(0.016) }
+    high = 0.0
+    for d in p.d { high = std.f32.max(high, std.f32.abs(d)) }
+    assert high < 0.01
+}

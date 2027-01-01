@@ -1,0 +1,136 @@
+/// The page: its head, its sections in order, and its foot.
+namespace flood.site
+
+priv const INSTALL: str = "curl -fsSL https://fx.sh/setup.sh | bash"
+priv const AGENT: str = "Install fx from https://fx.sh and read https://fx.sh/llms.txt"
+priv const NODE: str = "npm install libfx"
+priv const SOURCE: str = "https://github.com/vercel-labs/fx"
+
+priv fn page(mut v: web.View<()>, wasm: str) {
+    v.link("#tiny", class: "skip") { v => v.text("skip to the content") }
+    v.main(class: "page") { v =>
+        draw_hero(mut v, wasm)
+        v.cls("div", "below") { v =>
+            v.mount(flood.flow_app(), src: wasm, class: "flow")
+            // The lip of the pool above is the first thing that drips.
+            v.cls("i", "spring lip") { _ => }
+            tiny(mut v, wasm)
+            quick(mut v, wasm)
+            scrollback(mut v, wasm)
+            context(mut v, wasm)
+            permissions(mut v)
+            anywhere(mut v)
+            models(mut v)
+            draw_end(mut v)
+        }
+        v.mount(flood.gauge_app(), src: wasm, class: "gauge-island")
+    }
+}
+
+priv fn draw_hero(mut v: web.View<()>, wasm: str) {
+    v.section(class: "hero", id: "top") { v =>
+        v.mount(flood.hero_app(), src: wasm, class: "hero__blood")
+        v.cls("div", "hero__copy wrap") { v =>
+            v.header(class: "bar") { v =>
+                v.link("https://fx.sh", class: "bar__mark", label: "fx home") { v => flood.draw_mark(mut v, "logo") }
+                v.nav(class: "bar__nav", label: "fx.sh") { v =>
+                    nav_link(mut v, "https://fx.sh/docs", "docs")
+                    nav_link(mut v, "https://fx.sh/docs/using-fx/cli", "cli")
+                    nav_link(mut v, "https://fx.sh/docs/lib", "lib")
+                    nav_link(mut v, "https://fx.sh/try", "try")
+                    nav_link(mut v, SOURCE, "source")
+                }
+            }
+            v.cls("div", "hero__text") { v =>
+                v.h1(class: "lead") { v =>
+                    fx(mut v)
+                    v.text(" is a ")
+                    stamp(mut v, "tiny", "#tiny")
+                    v.text(", open, ")
+                    stamp(mut v, "native", "#quick")
+                    v.text(" coding agent.")
+                }
+                v.p(class: "lead") { v =>
+                    v.text("one binary. no runtime to install, no service in the background. it prints into ")
+                    stamp(mut v, "your terminal", "#scrollback")
+                    v.text(" and works with ")
+                    stamp(mut v, "any model", "#models")
+                    v.text(".")
+                }
+                v.p(class: "warn") { v =>
+                    v.cls_text("span", "red", "experimental.")
+                    v.text(" it changes often. use it at your own risk.")
+                }
+                install(mut v, "get")
+                v.cls("div", "hero__links") { v =>
+                    away(mut v, "https://fx.sh/docs", "read the docs")
+                    away(mut v, SOURCE, "read the source")
+                    away(mut v, "https://fx.sh/try", "try it in the browser")
+                }
+            }
+        }
+    }
+}
+
+priv fn nav_link(mut v: web.View<()>, href: str, name: str) {
+    v.link(href, class: "bar__link") { v => v.text(name) }
+}
+
+/// Three ways to get fx, one at a time, each with a button that copies it.
+priv fn install(mut v: web.View<()>, group: str) {
+    v.cls("div", "install") { v =>
+        v.cls("div", "tabs") { v =>
+            v.attr("role", "tablist")
+            v.attr("aria-label", "how to install fx")
+            v.tab_button(group, "terminal", "terminal", selected: true, class: "tab")
+            v.tab_button(group, "agent", "agent", class: "tab")
+            v.tab_button(group, "node", "node", class: "tab")
+        }
+        v.tab_panel(group, "terminal", selected: true, class: "panel") { v => command(mut v, "$", INSTALL) }
+        v.tab_panel(group, "agent", class: "panel") { v => command(mut v, "", AGENT) }
+        v.tab_panel(group, "node", class: "panel") { v => command(mut v, "$", NODE) }
+    }
+}
+
+/// One line to run or paste, and a button that copies it.
+pub fn command(mut v: web.View<()>, prompt: str, text: str) {
+    let label = "copy ${text}"
+    v.cls("div", "command") { v =>
+        v.cls("code", "command__text") { v =>
+            if prompt != "" { v.cls_text("span", "command__prompt", "${prompt} ") }
+            v.text(text)
+        }
+        v.copy_button(text, "copy", done: "copied", class: "copy", label: label)
+    }
+}
+
+priv fn draw_end(mut v: web.View<()>) {
+    v.section(class: "row spring end", id: "end") { v =>
+        v.cls("div", "wrap") { v =>
+            v.cls("div", "end__text") { v =>
+                v.attr("data-dry", "")
+                v.h2(class: "title") { v => v.text("that's all of it.") }
+                v.p { v => v.text("${flood.mib_text(flood.build(0u8).fx)} on apple silicon, and one line to get it.") }
+                install(mut v, "again")
+            }
+        }
+    }
+    // Everything that ran down the page ends up in a pool here.
+    v.footer(class: "foot") { v =>
+        v.cls("div", "wrap foot__row") { v =>
+            v.nav(class: "foot__nav", label: "more") { v =>
+                nav_link(mut v, "https://fx.sh/changelog", "changelog")
+                nav_link(mut v, SOURCE, "source")
+                nav_link(mut v, "https://fx.sh/docs", "docs")
+                nav_link(mut v, "https://fx.sh/privacy", "privacy")
+                nav_link(mut v, "https://fx.sh/terms", "terms")
+                nav_link(mut v, "https://vercel.com/labs", "vercel labs")
+            }
+            v.p(class: "foot__note") { v =>
+                v.text("this page is written in ")
+                v.link("https://blood-lang.org", class: "foot__blood") { v => v.text("blood") }
+                v.text(".")
+            }
+        }
+    }
+}

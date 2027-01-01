@@ -1,0 +1,109 @@
+/// A pool seen from a little above: rings spread on it, bounce off its ends and die out. There's one
+/// under the mark at the top of the page and one at the foot.
+namespace flood
+
+pub struct Pool {
+    pub w: u64
+    pub h: u64
+    /// Pixels between neighbours across and down. Down is a third of across, because the pool is
+    /// seen at a slant: a ring that's round on the grid is a flat ellipse on the page.
+    pub dx: f32
+    pub dy: f32
+    pub d: Vec<f32>
+    priv v: Vec<f32>
+    priv spare: f32
+}
+
+/// Heights in the texture run from `-POOL_REACH` to `POOL_REACH`.
+pub const POOL_REACH: f32 = 4.0
+priv const POOL_STEP: f32 = 0.0111111
+
+impl Default for Pool {
+    fn default() -> Self { Pool.new(64.0, 24.0) }
+}
+
+pub fn Pool.new(wide: f32, tall: f32) -> Pool {
+    let cell = std.f32.max(wide / 300.0, 5.0)
+    let w = std.num.max((wide / cell).ceil().to_u64(), 4u64)
+    let h = std.num.max((tall * 3.0 / cell).ceil().to_u64(), 4u64)
+    Pool {
+        w, h, dx: wide / w.to_f32(), dy: tall / h.to_f32(),
+        d: Vec.filled<f32>(w * h, 0.0), v: Vec.filled<f32>(w * h, 0.0), spare: 0.0,
+    }
+}
+
+/// Something hits the pool at a place in pixels from its back left corner.
+pub fn Pool.hit(mut s: Pool, x: f32, y: f32, wide: f32, push: f32) {
+    let (cx, cy, r) = (x / s.dx, y / s.dy, wide / s.dx)
+    let reach = (r * 3.0).ceil().to_i32()
+    let (ci, cj) = (cx.round().to_i32(), cy.round().to_i32())
+    for j in std.num.max(cj - reach, 0)..std.num.min(cj + reach + 1i32, s.h.to_i32()) {
+        for i in std.num.max(ci - reach, 0)..std.num.min(ci + reach + 1i32, s.w.to_i32()) {
+            let (u, v) = ((i.to_f32() - cx) / r, (j.to_f32() - cy) / r)
+            let q = u * u + v * v
+            if q < 9.0 { s.v[j.to_u64() * s.w + i.to_u64()] += push * (1.0 - q * 0.5) * (-q * 0.5).exp() }
+        }
+    }
+}
+
+pub fn Pool.step(mut s: Pool, dt: f32) {
+    s.spare = std.f32.min(s.spare + dt, 0.05)
+    let (w, h) = (s.w, s.h)
+    while s.spare >= POOL_STEP {
+        s.spare -= POOL_STEP
+        for j in 0..h {
+            let row = j * w
+            let up = if j > 0u64 { row - w } else { row }
+            let low = if j + 1u64 < h { row + w } else { row }
+            for i in 0..w {
+                let here = s.d[row + i]
+                let left = s.d[row + if i > 0u64 { i - 1u64 } else { i }]
+                let right = s.d[row + if i + 1u64 < w { i + 1u64 } else { i }]
+                let pull = left + right + s.d[up + i] + s.d[low + i] - 4.0 * here
+                s.v[row + i] = (s.v[row + i] + pull * 0.17 / POOL_STEP) * 0.982
+            }
+        }
+        for k in 0..s.d.len() { s.d[k] = std.f32.clamp(s.d[k] * 0.999 + s.v[k] * POOL_STEP, -POOL_REACH, POOL_REACH) }
+    }
+}
+
+pub fn Pool.texels(s: Pool) -> Vec<u8> {
+    let out = Vec.filled<u8>(s.d.len() * 4u64, 0u8)
+    for k in 0..s.d.len() { put_unit(mut out, k * 4u64, s.d[k] / POOL_REACH * 0.5 + 0.5) }
+    out
+}
+
+/// Binds the pool's rings as texture `id` on `unit`, for `GLSL_POOL`.
+pub fn Pool.put(s: Pool, mut g: web.GpuBuffer, id: u32, unit: u32) {
+    g.create_texture_rgba(id, s.w.to_u32(), s.h.to_u32(), s.texels(), linear: false)
+    g.bind_texture(unit, id, "u_rings")
+    g.uniform_3f("u_ring", s.dx, s.dy, POOL_REACH)
+}
+
+/// The pool's surface. Places are in pixels from its back left corner, and `k` runs from 0 at the
+/// back to 1 at the front. Needs the kit, `GLSL_SHEET` and `GLSL_GORE`.
+pub const GLSL_POOL: str = r"
+uniform sampler2D u_rings;
+uniform vec3 u_ring;
+// The slope of the rings that are spreading on it.
+vec2 rings(vec2 p) { return smooth_sheet(u_rings, p / u_ring.xy - 0.5).yz * 2.0 * u_ring.z; }
+// It heaves a little by itself. Seen this flat, every wave is a long sideways one.
+vec2 heave(vec2 p, float k) {
+    vec2 q = vec2(p.x * 0.0052, p.y * 0.062 / (0.55 + 0.75 * k));
+    return (vec2(noise(q + vec2(u_time * 0.11, -u_time * 0.10)), noise(q * vec2(2.3, 2.1) + vec2(9.0 - u_time * 0.15, 4.0))) - 0.5) * (0.5 + 0.8 * k);
+}
+// How far what's mirrored at a place is from where a still pool would show it.
+vec2 stir(vec2 sway, vec2 slope) { return vec2(sway.y * 16.0 + slope.x * 22.0, sway.x * 30.0 + slope.y * 30.0); }
+// Its light, with `up` mirrored in it.
+vec3 pool_top(vec2 p, float k, vec2 sway, vec2 slope, vec4 up) {
+    vec3 c = vec3(0.105, 0.0016, 0.0030) * (0.62 + 0.75 * k) * (1.0 + 0.9 * sway.x);
+    c = mix(c, up.rgb * vec3(0.78, 0.20, 0.18), up.a * mix(0.62, 0.16, smoothstep(0.1, 0.95, k)));
+    // Rings catch the lamp on the side that faces it.
+    float facing = slope.y * 0.9 - slope.x * 0.35;
+    c += vec3(0.80, 0.20, 0.17) * clamp(facing, 0.0, 0.8) * 0.75 - vec3(0.05, 0.0, 0.0) * clamp(-facing, 0.0, 1.0);
+    // The lamps lie on it as long thin streaks that the waves cut up.
+    float wave = noise(vec2(p.x * 0.0075 + 2.0, p.y * 0.21 - u_time * 0.16 + sway.x * 2.4));
+    float lamp = band(wave, 0.70, 0.030, 0.035) * smoothstep(0.42, 0.70, noise(vec2(p.x * 0.010 - u_time * 0.06, p.y * 0.04 + 7.0)));
+    return c + vec3(0.78, 0.17, 0.15) * lamp * (0.10 + 0.42 * k);
+}
+"

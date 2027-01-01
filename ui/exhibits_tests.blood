@@ -1,0 +1,67 @@
+/// Tests for the exhibits: the sums behind them, and what they say.
+namespace flood
+
+priv fn close(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) < by }
+
+test "the well does the sums in fx's docs" {
+    // 100,000 usable tokens, 20,000 of them fixed, at the default 80 percent.
+    assert close(limit_at(80u32), 84.0, 0.001) && close(room_at(80u32), 22.0, 0.001)
+    // Set it low and the compacted text still gets an eighth of the limit.
+    assert close(limit_at(10u32), 28.0, 0.001) && close(room_at(10u32), 3.5, 0.001)
+}
+
+test "the well fills to the line, drains, and carries on" {
+    let s: Well = Default.default()
+    s.stage.w = 800.0
+    s.stage.h = 390.0
+    let most: f32 = 0.0
+    let steps = 0u32
+    while s.to is .None && steps < 3000u32 {
+        s.move_on(0.016)
+        most = std.f32.max(most, s.full)
+        steps += 1
+    }
+    assert close(most, 84.0, 0.5)
+    while s.to is .Some(_) && steps < 6000u32 { s.move_on(0.016); steps += 1 }
+    assert close(s.full, 42.0, 0.5) && close(s.clot, 22.0, 0.01)
+    for _i in 0..120u32 { s.move_on(0.016) }
+    assert s.full > 42.5
+}
+
+test "the tank fills to fx's share of node, whichever machine it is" {
+    for i in 0..BUILDS {
+        let s: Tank = Default.default()
+        s.stage.w = 800.0
+        s.stage.h = 330.0
+        s.which = i
+        for _n in 0..1500u32 { s.move_on(0.016) }
+        assert close(s.level, share(build(i)), 0.01)
+    }
+    assert close(share(build(0u8)), 0.0644, 0.0001)
+}
+
+test "the race ends on the measured times" {
+    let t = web.TestApp.new(race_app(), ())?
+    let html = t.render_html()
+    for ms in ["0.88 ms", "1.47 ms", "9.70 ms", "17.75 ms"] { assert html.contains(ms) }
+}
+
+test "fx leaves the session in the scrollback, and a full-screen agent doesn't" {
+    let t = web.TestApp.new(term_app(), ())?
+    assert t.render_html().contains("Edited src/net.zig")
+    assert t.click("after/go")
+    assert t.state().quit && t.render_html().contains("Edited src/net.zig")
+    t.send(.Show(1u8))
+    assert !t.state().quit && t.render_html().contains("Edited src/net.zig")
+    assert t.click("after/go")
+    assert !t.render_html().contains("Edited src/net.zig")
+}
+
+test "the well takes its limit from the slider" {
+    let t = web.TestApp.new(well_app(), ())?
+    assert t.render_html().contains("84,000")
+    assert t.input("set/percent", "50")
+    assert t.state().percent == 50u32 && t.render_html().contains("60,000")
+    assert t.input("set/percent", "nonsense")
+    assert t.state().percent == 80u32
+}

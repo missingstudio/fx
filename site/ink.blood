@@ -1,0 +1,91 @@
+/// Marks the page makes in red: stamps behind words, and the wet end of a line.
+namespace flood.site
+
+/// Pixels to a character at the size stamps are set.
+priv const CHAR_W: f32 = 9.0
+
+/// A word that matters, on a smear of blood that's still dripping. Links when there's somewhere to go.
+pub fn stamp(mut v: web.View<()>, word: str, href: str = "") {
+    if href == "" {
+        v.cls("b", "stamp") { v => stamp_body(mut v, word) }
+    } else {
+        v.link(href, class: "stamp") { v => stamp_body(mut v, word) }
+    }
+}
+
+priv fn stamp_body(mut v: web.View<()>, word: str) {
+    let seed = 17u32
+    for i in 0..word.len() { seed = (seed * 31u32 + word.byte(i).to_u32()) % 100003u32 }
+    let wide = word.len().to_f32() * CHAR_W + 14.0
+    v.el("svg", class: "stamp__ink", decorative: true) { v =>
+        v.attr("viewBox", "0 0 ${wide.round().to_u32()} 24")
+        v.attr("preserveAspectRatio", "none")
+        v.el("path") { v => v.attr("d", smear(wide, seed)) }
+    }
+    // One drip for a short word, two for a long one.
+    let many = if word.len() > 6u64 { 2u32 } else { 1u32 }
+    for k in 0..many {
+        let at = (0.16 + 0.68 * (k.to_f32() + part(seed + k * 7u32)) / many.to_f32()) * 100.0
+        drip(mut v, at, 7.0 + 9.0 * part(seed + 3u32 + k * 5u32))
+    }
+    v.cls_text("span", "stamp__word", word)
+}
+
+/// A drip that hangs `long` pixels down from `at` percent along whatever it's in.
+priv fn drip(mut v: web.View<()>, at: f32, long: f32) {
+    let box = "-6 0 12 ${tenths(long + 3.0)}"
+    let place = "left:${tenths(at)}%;height:${tenths(long + 3.0)}px"
+    // A thread that swells into a bead at the end.
+    let (neck, low) = (tenths(long - 2.0), tenths(long))
+    let (thin, side) = (tenths(long - 4.0), tenths(long - 1.6))
+    let path = "M-6 0Q-1.7 0-1.5 4L-1.2 ${thin}C-1.3 ${neck}-2.4 ${side}-2.4 ${low}A2.4 2.4 0 0 0 2.4 ${low}C2.4 ${side} 1.3 ${neck} 1.2 ${thin}L1.5 4Q1.7 0 6 0Z"
+    v.el("svg", class: "drip", decorative: true) { v =>
+        v.attr("viewBox", box)
+        v.attr("style", place)
+        v.el("path") { v => v.attr("d", path) }
+    }
+}
+
+/// The outline of a smear: square enough to read on, uneven enough to be liquid.
+priv fn smear(wide: f32, seed: u32) -> str {
+    let out = "M1 2.5Q1 1 3 1"
+    let n = (wide / 13.0).round().to_u32()
+    for k in 1..n { out.push("L${tenths(wide * k.to_f32() / n.to_f32())} ${tenths(1.0 + part(seed + k) * 0.9)}") }
+    out.push("L${tenths(wide - 2.5)} 1Q${tenths(wide - 0.5)} 1 ${tenths(wide - 0.5)} 4L${tenths(wide)} 20Q${tenths(wide)} 23 ${tenths(wide - 3.0)} 23")
+    for k in 1..n {
+        let x = wide * (1.0 - k.to_f32() / n.to_f32())
+        let half = wide * (1.0 - (k.to_f32() - 0.5) / n.to_f32())
+        out.push("Q${tenths(half)} ${tenths(22.0 + part(seed + 40u32 + k) * 2.4)} ${tenths(x)} ${tenths(22.3 + part(seed + 80u32 + k) * 1.1)}")
+    }
+    out.push("Q1 23.5 0.5 20Z")
+    out
+}
+
+/// A number from 0 to 1 that only depends on `n`.
+priv fn part(n: u32) -> f32 { ((n % 9973u32) * 7919u32 % 9973u32).to_f32() / 9973.0 }
+
+/// `x` to one decimal.
+priv fn tenths(x: f32) -> str {
+    let n = (std.f32.abs(x) * 10.0 + 0.5).to_u32()
+    let sign = if x < 0.0 && n > 0u32 { "-" } else { "" }
+    if n % 10u32 == 0u32 { "${sign}${n / 10u32}" } else { "${sign}${n / 10u32}.${n % 10u32}" }
+}
+
+/// `fx`, set the way its makers set it: an italic f against an upright x.
+pub fn fx(mut v: web.View<()>) {
+    v.cls("b", "fx") { v =>
+        v.tag("i") { v => v.text("f") }
+        v.text("x")
+    }
+}
+
+/// A link out of the page.
+pub fn away(mut v: web.View<()>, href: str, name: str) {
+    v.link(href, class: "away") { v =>
+        v.text(name)
+        v.el("svg", decorative: true) { v =>
+            v.attr("viewBox", "0 0 10 10")
+            v.el("path") { v => v.attr("d", "M1.5 8.5L8.5 1.5M3 1.5h5.5V7") }
+        }
+    }
+}

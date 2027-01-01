@@ -1,0 +1,220 @@
+/// What fx does when a session gets long, with the sums it really does. The well is the model's
+/// window. Talk fills it, and at the line fx compacts the old part: the window drains, and the
+/// originals go to disk.
+namespace flood
+
+/// Thousands of tokens in the window, and those that never leave it: instructions and tools. Both
+/// are the example in fx's docs.
+pub const USABLE: f32 = 100.0
+pub const FIXED: f32 = 20.0
+/// Where the brim is, and how much room there is under the floor for what drains, in pixels.
+priv const WELL_BRIM: f32 = 30.0
+priv const UNDER: f32 = 58.0
+
+/// Thousands of tokens at which fx compacts, when it's set to `percent`.
+pub fn limit_at(percent: u32) -> f32 { FIXED + percent.to_f32() / 100.0 * (USABLE - FIXED) }
+
+/// Thousands of tokens the compacted text may take up after that.
+pub fn room_at(percent: u32) -> f32 {
+    let limit = limit_at(percent)
+    std.f32.max(limit / 2.0 - FIXED, limit / 8.0)
+}
+
+@derive(Copy)
+pub enum WellMsg {
+    Stage(StageMsg)
+    Percent(u32)
+    Hold
+    Free
+}
+
+@derive(Default)
+pub struct Well {
+    priv stage: Stage
+    priv sea: Surface
+    pub percent: u32 = 80u32
+    /// Thousands of tokens in the window, and how many of them are compacted.
+    pub full: f32 = 46.0
+    pub clot: f32 = 0.0
+    /// Draining, until this many thousands are left.
+    pub to: Option<f32>
+    priv held: bool = false
+    priv jet: Jet
+    priv out: Jet
+    priv rng: u32 = 31u32
+    priv shown: u32 = 0u32
+}
+
+pub fn well_app() -> web.App<Well, WellMsg> {
+    web.App.new("well", well_draw, well_on).listen(well_listen).on_mount(well_mount)
+}
+
+priv fn well_mount(mut s: Well, env: web.Env, mut _c: web.Cmds<WellMsg>) { s.stage.mount(env) }
+
+priv fn well_listen(s: Well, mut sub: web.Subs<WellMsg>) {
+    sub.scope("stage", { move m => .Stage(m) }) { sub => s.stage.listen(mut sub) }
+}
+
+/// Thousands as whole tokens, rounded to ten so the last digit doesn't flicker.
+priv fn tokens(k: f32) -> str { commas((k * 100.0 + 0.5).to_u64() * 10u64) }
+
+/// A label that stands `k` thousand tokens up the well.
+priv fn level_row(mut v: web.View<WellMsg>, key: str, class: str, k: f32, name: str, count: str) {
+    let up = (k / USABLE * 1000.0 + 0.5).to_u32()
+    let pad = if up % 1000u32 < 10u32 { "00" } else if up % 1000u32 < 100u32 { "0" } else { "" }
+    let place = "--up:${up / 1000u32}.${pad}${up % 1000u32}"
+    v.p(key: key, class: "well__row") { v =>
+        v.class(class)
+        v.attr("style", place)
+        v.cls_text("span", "", name)
+        v.text(" ")
+        v.cls_text("span", "", count)
+    }
+}
+
+priv fn well_draw(s: Well, mut v: web.View<WellMsg>) {
+    v.div(key: "well", class: "well") { v =>
+        v.on(web.POINTER_DOWN) { _ => .Some(.Hold) }
+        v.on(web.POINTER_UP) { _ => .Some(.Free) }
+        v.on(web.POINTER_LEAVE) { _ => .Some(.Free) }
+        s.stage.canvas(mut v, "well")
+        level_row(mut v, "brim", "well__brim", USABLE, "the model's window", "${tokens(USABLE)} tokens")
+        level_row(mut v, "line", "well__line", limit_at(s.percent), if s.to is .Some(_) { "compacting" } else { "fx compacts here" }, tokens(limit_at(s.percent)))
+        if s.clot > 0.0 { level_row(mut v, "clot", "well__clot", FIXED + s.clot, "the story so far, compacted", "${tokens(s.clot)} at most") }
+        level_row(mut v, "fixed", "well__fixed", FIXED, "instructions and tools", tokens(FIXED))
+        v.cls_text("p", "well__disk", "originals, to disk")
+    }
+    v.el("label", key: "set", class: "set") { v =>
+        v.text("auto_compact_percent")
+        v.el("input", key: "percent", class: "set__range") { v =>
+            v.attr("type", "range")
+            v.attr("min", "10")
+            v.attr("max", "80")
+            v.attr("step", "5")
+            v.value("${s.percent}")
+            v.on(web.INPUT) { e => .Some(.Percent((std.num.parse_u64(e.value) ?? 80u64).to_u32())) }
+        }
+        v.cls("b", "set__now") { v => v.text("${s.percent}%") }
+    }
+}
+
+priv fn Well.depth(s: Well) -> f32 { s.stage.h - WELL_BRIM - UNDER }
+/// Pixels from the top of the canvas to `k` thousand tokens.
+priv fn Well.y_at(s: Well, k: f32) -> f32 { s.stage.h - UNDER - k / USABLE * s.depth() }
+
+priv fn well_on(mut s: Well, move msg: WellMsg, mut c: web.Cmds<WellMsg>) {
+    match msg {
+        .Stage(m) => {
+            if s.stage.take(m) is .Some(dt) {
+                let was = (s.to is .Some(_), s.clot > 0.0)
+                s.move_on(dt)
+                c.gpu("#well", s.paint())
+                if s.stage.loaded && was.0 == (s.to is .Some(_)) && was.1 == (s.clot > 0.0) { c.skip_draw() }
+                s.stage.loaded = true
+            } else if m is .Size(e) { s.sea.fit(e.width) }
+        },
+        .Percent(p) => {
+            s.percent = std.num.clamp(p, 10u32, 80u32)
+            s.stage.wake()
+        },
+        .Hold => { s.held = true; if s.stage.due { c.skip_draw() } },
+        .Free => { s.held = false; if s.stage.due { c.skip_draw() } },
+    }
+}
+
+/// The session goes on: talk pours in until fx has to compact, and then it drains.
+pub fn Well.move_on(mut s: Well, dt: f32) {
+    let limit = limit_at(s.percent)
+    s.out.x = s.stage.w * 0.5
+    if s.stage.calm {
+        s.clot = room_at(s.percent)
+        s.full = FIXED + s.clot + (limit - FIXED - s.clot) * 0.55
+        s.stage.due = false
+        return
+    }
+    if s.jet.x == 0.0 { s.jet.x = s.stage.w * 0.30 }
+    let top = s.y_at(s.full)
+    if s.to is .Some(left) {
+        s.full = std.f32.max(s.full - dt * (5.0 + (s.full - left) * 2.0), left)
+        s.sea.push(s.out.x, 42.0, -36.0 * dt * 30.0)
+        if s.full <= left + 0.05 {
+            s.clot = left - FIXED
+            s.to = .None
+        }
+    } else if s.full >= limit {
+        s.to = .Some(std.f32.min(FIXED + room_at(s.percent), s.full))
+    }
+    s.jet.on = s.to is .None
+    if s.jet.step(dt, top) && s.to is .None {
+        s.full += dt * if s.held { 15.0 } else { 5.2 }
+        s.sea.push(s.jet.x, 11.0, -1500.0 * dt * (0.6 + 0.8 * roll(mut s.rng)))
+    }
+    s.out.on = s.to is .Some(_)
+    let _arrived = s.out.step(dt, UNDER)
+    s.sea.step(dt, 190.0, 1.3)
+}
+
+priv fn Well.paint(s: Well) -> Vec<u8> {
+    let g = web.GpuBuffer.new()
+    if !s.stage.loaded { g.create_frag_program(1u32, "${GLSL_FRAG}${GLSL_KIT}${GLSL_GORE}${GLSL_VESSEL}${WELL_FRAG}") }
+    g.create_texture_rgba(1u32, s.sea.h.len().to_u32(), 1u32, s.sea.texels(s.stage.time, 1.0), linear: false)
+    s.stage.begin(mut g, 1u32)
+    g.set_blend(web.GPU_BLEND_NONE)
+    g.bind_texture(0u32, 1u32, "u_waves")
+    g.uniform_2f("u_strip", s.stage.w, WAVE_REACH)
+    g.uniform_4f("u_well", s.y_at(s.full), WELL_BRIM, s.stage.h - UNDER, s.y_at(limit_at(s.percent)))
+    g.uniform_2f("u_old", s.y_at(FIXED + s.clot), s.y_at(FIXED))
+    g.uniform_3f("u_out", s.out.x, s.out.head, s.out.tail)
+    put_falls(mut g, [], s.jet)
+    g.draw_fullscreen()
+    g.to_vec()
+}
+
+priv const WELL_FRAG: str = r"
+uniform vec4 u_well;
+uniform vec2 u_old;
+uniform vec3 u_out;
+
+float drain(vec2 p) {
+    vec2 q = vec2(p.x - u_out.x, p.y - u_well.z);
+    if (u_out.y <= u_out.z || q.y < -2.0) return 1e3;
+    float w = 7.0 / sqrt(1.0 + max(q.y, 0.0) * 0.012) * (0.84 + 0.32 * noise(q.y * 0.05 - u_time * 9.0));
+    return poured(q.x - 1.6 * sin(q.y * 0.05 - u_time * 6.0), q.y, u_out.y, u_out.z) - w;
+}
+
+void main() {
+    vec2 p = here();
+    vec4 c = vec4(0.0);
+    float in_well = step(u_well.y, p.y) * inside(p.y - u_well.z) * inside(1.5 - p.x) * inside(p.x - u_size.x + 1.5);
+    over(c, vec3(0.011, 0.0068, 0.0070), in_well);
+    if (p.y < u_well.z && p.x > 1.5 && p.x < u_size.x - 1.5) {
+        filled(c, p, u_well.x);
+        // What's been compacted has clotted: darker, and duller. What never leaves is darker still.
+        float wobble = 2.0 * (noise(p.x * 0.021) - 0.5) + 1.2 * (noise(p.x * 0.07) - 0.5);
+        float clot = inside(u_old.x + wobble - p.y) * inside(u_well.x - wave(p.x) - p.y);
+        c.rgb = mix(c.rgb, c.rgb * 0.34 + vec3(0.014, 0.0012, 0.0016), 0.92 * clot);
+        float fixed_part = inside(u_old.y - wobble - p.y);
+        c.rgb = mix(c.rgb, vec3(0.020, 0.0016, 0.0020) * (0.8 + 0.5 * noise(p * vec2(0.05, 0.12))), fixed_part);
+        over(c, vec3(0.085, 0.010, 0.012), hatch(p, 8.0, 0.13) * fixed_part);
+    }
+    // The line.
+    over(c, vec3(0.90, 0.060, 0.075), stroke(abs(p.y - u_well.w), 0.6) * step(mod(p.x, 10.0), 5.5) * in_well);
+
+    float d = drain(p);
+    float wet = inside(d);
+    if (wet > 0.0) {
+        const float E = 0.75;
+        vec2 away = vec2(drain(p + vec2(E, 0.0)) - drain(p - vec2(E, 0.0)), drain(p + vec2(0.0, E)) - drain(p - vec2(0.0, E))) / (2.0 * E);
+        float full = clamp(-d / 6.5, 0.004, 1.0), high = sqrt(full * (2.0 - full));
+        over(c, lit(tilted(-away * (1.02 - full) / high), 0.14 + 1.1 * high, vec3(0.003)), wet);
+    }
+    // The glass, with a hole in the floor.
+    float hole = smoothstep(7.0, 9.0, abs(p.x - u_out.x));
+    float walls = stroke(min(p.x, u_size.x - p.x), 1.2) * step(u_well.y - 12.0, p.y) * step(p.y, u_well.z + 1.0);
+    float ground = stroke(abs(p.y - u_well.z - 1.0), 1.0) * hole;
+    float pipe = stroke(abs(abs(p.x - u_out.x) - 10.0), 1.0) * step(u_well.z, p.y) * step(p.y, u_well.z + 13.0);
+    over(c, vec3(0.15, 0.105, 0.105), max(max(walls, ground), pipe));
+    over(c, vec3(0.9, 0.55, 0.5), 0.050 * in_well * smoothstep(3.0, 0.0, abs(p.x - 16.0) - 3.0));
+    over(c, vec3(0.9, 0.55, 0.5), 0.030 * in_well * smoothstep(3.0, 0.0, abs(p.x - 29.0) - 1.0));
+    o = vec4(shown(c.rgb / max(c.a, 0.001)) * c.a, c.a);
+}"

@@ -1,0 +1,388 @@
+/// Blood that runs down the whole page, behind the text and around it, into a pool at the foot.
+///
+/// It's one long wall with a window onto it. The canvas is taller than the screen and scrolls with
+/// the page, so text and blood never drift apart. When the reader gets near its edge it jumps ahead
+/// and is redrawn in the same frame.
+namespace flood
+
+/// Pixels of canvas above and below the screen.
+priv const SPARE: f32 = 260.0
+/// Pixels above the canvas that still run, so blood keeps arriving from up there.
+priv const ABOVE: f32 = 320.0
+/// Pixels of bare wall around everything that has to stay dry.
+priv const DRY_X: f32 = 20.0
+priv const DRY_Y: f32 = 17.0
+/// The first line blood wells up from is the lip of the pool, and the rest are cuts between sections.
+/// Pixels from one wound to the next, about.
+priv const LIP_EVERY: f32 = 92.0
+priv const CUT_EVERY: f32 = 205.0
+/// For somebody who'd rather nothing moved: the steps each stretch of wall is run for before it's
+/// shown, and how many of them fit in a frame without holding the page up.
+priv const STILL_STEPS: u32 = 420u32
+priv const STILL_ONCE: u32 = 14u32
+/// The broadcast that says something fell into the pool at the foot. It carries the place, in pixels
+/// from the left edge.
+pub const DRIP: str = "drip"
+
+pub enum FlowMsg {
+    Stage(StageMsg)
+    Scroll(web.ScrollEvent)
+    View(web.Viewport)
+    /// The page's layout changed.
+    Shape
+    /// The island, then the lines blood wells up from.
+    Springs(Vec<web.MeasuredRect>)
+    /// The island, then everything that stays dry.
+    Dry(Vec<web.MeasuredRect>)
+    /// The island, then the pool at the foot.
+    Foot(Vec<web.MeasuredRect>)
+    Press(web.PointerEvent)
+    Drip(str)
+}
+
+@derive(Default)
+pub struct Flow {
+    priv stage: Stage
+    priv wall: Wall
+    /// The island's place on the page, and its size.
+    priv page_y: f32 = 0.0
+    priv wide: f32 = 0.0
+    priv tall: f32 = 0.0
+    /// Pixels on the right that belong to the scroller.
+    priv strip: f32 = 0.0
+    /// The pool, and how far down the wall it starts. That's 0 until it's known.
+    priv pool: Pool
+    priv foot: f32 = 0.0
+    /// The top of the canvas, in pixels down the wall, and the part of the page on screen.
+    priv at: f32 = 0.0
+    priv scroll: f32 = 0.0
+    priv view_h: f32 = 0.0
+    priv spare: f32 = 0.0
+    priv rng: u32 = 5u32
+    /// For a still picture: where each stretch of wall starts, which ones are done, the one being run
+    /// and its steps to go. `shape` tells one layout of the page from another.
+    priv cuts: Vec<f32>
+    priv done: Vec<bool>
+    priv on: u64 = 0u64
+    priv left: u32 = 0u32
+    priv shape: u32 = 0u32
+}
+
+pub fn flow_app() -> web.App<Flow, FlowMsg> {
+    web.App.new("flow", flow_draw, flow_on).listen(flow_listen).on_mount(flow_mount)
+}
+
+priv fn flow_mount(mut s: Flow, env: web.Env, mut c: web.Cmds<FlowMsg>) {
+    s.stage.mount(env)
+    c.measure_viewport("view")
+}
+
+priv fn flow_draw(s: Flow, mut v: web.View<FlowMsg>) { s.stage.canvas(mut v, "wall") }
+
+priv fn flow_listen(s: Flow, mut sub: web.Subs<FlowMsg>) {
+    sub.scope("stage", { move m => .Stage(m) }) { sub => s.stage.listen(mut sub) }
+    sub.viewport("view") { e => .View(e) }
+    sub.window_scroll { e => .Scroll(e) }
+    sub.resize("shape", .Root) { _ => .Shape }
+    sub.fonts_ready("fonts", .Shape)
+    sub.measured_all("springs") { move r => .Springs(move r) }
+    sub.measured_all("dry") { move r => .Dry(move r) }
+    sub.measured_all("foot") { move r => .Foot(move r) }
+    if !s.stage.calm {
+        sub.window_pointer_down { e => .Press(e) }
+        sub.broadcast(DRIP) { move at => .Drip(move at) }
+    }
+}
+
+priv fn flow_on(mut s: Flow, move msg: FlowMsg, mut c: web.Cmds<FlowMsg>) {
+    match msg {
+        .Stage(m) => {
+            if s.stage.take(m) is .Some(dt) {
+                if s.wide <= 0.0 { return }
+                if s.stage.calm {
+                    if !s.settle(in_one_go(STILL_ONCE, dt)) { c.skip_draw(); return }
+                } else {
+                    s.run(dt)
+                }
+                c.gpu("#wall", s.paint())
+                // The last still frame has to go through, so that no more are asked for.
+                if s.stage.loaded && s.stage.due { c.skip_draw() }
+                s.stage.loaded = true
+            }
+        },
+        .View(e) => {
+            s.scroll = e.scroll_y
+            s.view_h = e.height
+            s.follow(mut c)
+        },
+        .Scroll(e) => {
+            s.scroll = e.top
+            s.view_h = e.client_h
+            s.follow(mut c)
+            if s.stage.due && s.stage.seen { c.skip_draw() }
+        },
+        .Shape => {
+            c.measure_all("springs", ".flow, .spring", doc: true)
+            c.measure_all("dry", ".flow, [data-dry]", doc: true)
+            c.measure_all("foot", ".flow, .foot", doc: true)
+            c.skip_draw()
+        },
+        .Springs(r) => s.lay(r),
+        .Dry(r) => {
+            s.shut(r)
+            s.follow(mut c)
+        },
+        .Foot(r) => s.fill(r),
+        .Press(e) => {
+            s.splash(e.x, e.y + s.scroll - s.page_y)
+            if s.stage.due { c.skip_draw() }
+        },
+        .Drip(at) => {
+            if s.stage.due { c.skip_draw() }
+            let x: Option<u64> = try std.num.parse_u64(at)
+            if x is .Some(x) { s.pool.hit(x.to_f32(), 12.0, 7.0, -3.6) }
+        },
+    }
+}
+
+/// A new wall for a new width, and the wounds along the lines that feed it.
+priv fn Flow.lay(mut s: Flow, r: [web.MeasuredRect]) {
+    if r.len() < 2u64 { return }
+    let host = r[0u64].rect
+    s.page_y = host.top + s.scroll
+    if host.width < 32.0 || host.height < 32.0 { return }
+    if host.width != s.wide || host.height > s.wall.rows.to_f32() * WALL_CELL {
+        s.wide = host.width
+        s.wall = Wall.new(host.width, host.height + 160.0)
+    }
+    s.tall = host.height
+    // The lip of the pool above stops where the scroller's strip begins.
+    s.strip = host.width - r[1u64].rect.width
+    let room = s.wide - s.strip - 40.0
+    let old = std.mem.take(mut s.wall.wounds)
+    s.cuts.clear()
+    for k in 1..r.len() {
+        let y = std.f32.max(r[k].rect.top - host.top, 0.0) + 3.0
+        s.cuts.push(std.f32.max(y - 6.0, 0.0))
+        let every = if k == 1u64 { LIP_EVERY } else { CUT_EVERY }
+        let many = std.f32.max((room / every).round(), 2.0).to_u32()
+        for n in 0..many {
+            let seed = k.to_u32() * 101u32 + n
+            let x = room * (n.to_f32() + 0.14 + 0.72 * dice(n.to_i32(), k.to_i32(), 29u32)) / many.to_f32()
+            // A few are deep and most are scratches.
+            let deep = dice(n.to_i32(), k.to_i32(), 31u32)
+            let strong = (if k == 1u64 { 11.0 } else { 15.0 }) + 34.0 * deep * deep * deep
+            let wide = 9.0 + 30.0 * deep * deep
+            // They don't all open at once.
+            let at = s.wall.wounds.len()
+            let age = if at < old.len() { old[at].age } else { -2.2 * dice(n.to_i32(), k.to_i32(), 37u32) }
+            s.wall.wounds.push(Wound { x, y, strong, wide, seed, age })
+        }
+    }
+    s.stage.wake()
+}
+
+/// Boxes around everything that stays dry.
+priv fn Flow.shut(mut s: Flow, r: [web.MeasuredRect]) {
+    if r.len() < 2u64 || s.wide <= 0.0 { return }
+    let host = r[0u64].rect
+    s.wall.blocks.clear()
+    s.wall.blocks.push(Block { left: host.width - s.strip - 16.0, top: -900.0, right: host.width + 900.0, low: host.height + 900.0 })
+    for k in 1..r.len() {
+        let b = r[k].rect
+        if b.width < 1.0 || b.height < 1.0 { continue }
+        let (x, y) = (b.left - host.left, b.top - host.top)
+        s.wall.blocks.push(Block { left: x - DRY_X, top: y - DRY_Y, right: x + b.width + DRY_X, low: y + b.height + DRY_Y })
+    }
+    if s.stage.calm { s.start_over() }
+    s.stage.wake()
+}
+
+/// The pool takes up the page from the top of its foot to the end.
+priv fn Flow.fill(mut s: Flow, r: [web.MeasuredRect]) {
+    if r.len() < 2u64 || s.wide <= 0.0 { return }
+    let foot = r[1u64].rect.top - r[0u64].rect.top
+    let deep = r[0u64].rect.height - foot
+    if deep < 24.0 { return }
+    if s.foot == 0.0 || std.f32.abs(s.pool.h.to_f32() * s.pool.dy - deep) > 1.0 || std.f32.abs(s.pool.w.to_f32() * s.pool.dx - s.wide) > 1.0 {
+        s.pool = Pool.new(s.wide, deep)
+    }
+    s.foot = foot
+    s.stage.wake()
+}
+
+/// Runs a still picture again from nothing if the page's layout isn't the one it was made for.
+priv fn Flow.start_over(mut s: Flow) {
+    let shape = s.wide.to_u32() % 9973u32
+    for w in s.wall.wounds { shape = (shape * 31u32 + w.y.to_u32()) % 1000003u32 }
+    for b in s.wall.blocks { shape = (shape * 31u32 + (b.top + 1000.0).to_u32() + b.low.to_u32()) % 1000003u32 }
+    if shape == s.shape { return }
+    s.shape = shape
+    s.wall.wipe()
+    s.left = 0u32
+    s.done.clear()
+    for _y in s.cuts { s.done.push(false) }
+}
+
+/// Keeps the canvas around what's on screen.
+priv fn Flow.follow(mut s: Flow, mut c: web.Cmds<FlowMsg>) {
+    if s.view_h <= 0.0 || s.tall <= 0.0 { return }
+    let top = s.scroll - s.page_y
+    let (above, below) = (top - s.at, s.at + s.view_h + 2.0 * SPARE - (top + s.view_h))
+    if above > 70.0 && below > 70.0 { return }
+    let most = std.f32.max(s.tall - s.view_h - 2.0 * SPARE, 0.0)
+    // Whole cells, and at the end of the page the last one may hang over.
+    let cells = std.f32.clamp(top - SPARE, 0.0, most) / WALL_CELL
+    let at = if top - SPARE >= most { cells.ceil() * WALL_CELL } else { cells.floor() * WALL_CELL }
+    if at == s.at { return }
+    s.at = at
+    c.set_style(.Select("canvas"), "transform", "translateY(${at.to_u32()}px)")
+    if s.stage.loaded && s.wide > 0.0 { c.gpu("#wall", s.paint()) }
+}
+
+priv fn Flow.run(mut s: Flow, dt: f32) {
+    let to = s.at + s.stage.h
+    s.spare = std.f32.min(s.spare + dt, 3.0 * WALL_STEP)
+    while s.spare >= WALL_STEP * 0.98 {
+        s.spare -= WALL_STEP
+        s.wall.step(std.f32.max(s.at - ABOVE, 0.0), to)
+        s.sink()
+    }
+    if s.foot > 0.0 && s.foot < to { s.pool.step(dt) }
+}
+
+/// Runs a still picture on by `steps`, one stretch of wall at a time and the one on screen first.
+/// True when there's something new to show.
+priv fn Flow.settle(mut s: Flow, steps: u32) -> bool {
+    if s.left == 0u32 {
+        let (near, best): (f32, u64) = (1000000.0, s.done.len())
+        for k in 0..s.done.len() {
+            let far = std.f32.abs(s.cuts[k] + 300.0 - (s.scroll - s.page_y + s.view_h * 0.5))
+            if !s.done[k] && far < near { near = far; best = k }
+        }
+        if best == s.done.len() { s.stage.due = false; return true }
+        s.on = best
+        s.left = STILL_STEPS
+    }
+    let from = s.cuts[s.on]
+    let to = if s.on + 1u64 < s.cuts.len() { s.cuts[s.on + 1u64] } else { s.tall }
+    let n = std.num.min(steps, s.left)
+    for _n in 0..n { s.wall.step(from, to); s.sink() }
+    s.left -= n
+    if s.left > 0u32 { return false }
+    s.wall.set(from, to)
+    s.done[s.on] = true
+    true
+}
+
+/// Beads that reach the pool become part of it, and ring it.
+priv fn Flow.sink(mut s: Flow) {
+    if s.foot <= 0.0 { return }
+    let n = s.wall.blood.len()
+    for k in 0..n {
+        let i = n - 1u64 - k
+        if s.wall.blood.y[i] < s.foot + 3.0 { continue }
+        if !s.stage.calm {
+            let much = std.f32.clamp(s.wall.blood.vy[i] / 300.0, 0.25, 1.2)
+            s.pool.hit(s.wall.blood.x[i], 6.0 + 9.0 * roll(mut s.rng), 7.0, -3.4 * much)
+        }
+        s.wall.blood.take(i)
+    }
+}
+
+/// A press anywhere on the wall leaves a splash that runs.
+priv fn Flow.splash(mut s: Flow, x: f32, y: f32) {
+    if s.wide <= 0.0 || y < 8.0 { return }
+    if s.foot > 0.0 && y > s.foot {
+        s.pool.hit(x, y - s.foot, 13.0, -15.0)
+        return
+    }
+    for b in s.wall.blocks { if x > b.left && x < b.right && y > b.top && y < b.low { return } }
+    for _n in 0..34u32 {
+        let (a, b, d) = (roll(mut s.rng) * 6.2832, roll(mut s.rng).sqrt(), roll(mut s.rng))
+        let fast = 60.0 + 420.0 * b * d
+        s.wall.blood.add(x + a.cos() * 9.0 * b, y + a.sin() * 9.0 * b, a.cos() * fast, a.sin() * fast)
+    }
+}
+
+priv fn Flow.paint(s: Flow) -> Vec<u8> {
+    let g = web.GpuBuffer.new()
+    if !s.stage.loaded { g.create_frag_program(1u32, "${GLSL_FRAG}${GLSL_KIT}${GLSL_SHEET}${GLSL_GORE}${GLSL_POOL}${FLOW_FRAG}") }
+    let from = (s.at / WALL_CELL).to_u64()
+    let to = std.num.min(from + (s.stage.h / WALL_CELL).ceil().to_u64(), s.wall.rows)
+    g.create_texture_rgba(1u32, s.wall.cols.to_u32(), (to - from).to_u32(), s.wall.texels(from, to), linear: false)
+    s.stage.begin(mut g, 1u32)
+    g.set_blend(web.GPU_BLEND_NONE)
+    g.bind_texture(0u32, 1u32, "u_wall")
+    g.uniform_3f("u_film", WALL_CELL, WALL_MOST, s.at)
+    let near = s.foot > 0.0 && s.foot < s.at + s.stage.h
+    if near || !s.stage.loaded { s.pool.put(mut g, 2u32, 1u32) }
+    g.uniform_2f("u_foot", if near { s.foot - s.at } else { 1000000.0 }, std.f32.max(s.tall - s.foot, 1.0))
+    g.draw_fullscreen()
+    g.to_vec()
+}
+
+priv const FLOW_FRAG: str = r"
+uniform sampler2D u_wall;
+uniform vec3 u_film;
+uniform vec2 u_foot;
+
+// The four cells around a place, blended.
+vec4 cells(vec2 at) {
+    ivec2 i = ivec2(floor(at)), last = textureSize(u_wall, 0) - 1;
+    vec2 f = at - vec2(i);
+    return mix(mix(texelFetch(u_wall, clamp(i, ivec2(0), last), 0), texelFetch(u_wall, clamp(i + ivec2(1, 0), ivec2(0), last), 0), f.x),
+               mix(texelFetch(u_wall, clamp(i + ivec2(0, 1), ivec2(0), last), 0), texelFetch(u_wall, clamp(i + ivec2(1, 1), ivec2(0), last), 0), f.x), f.y);
+}
+// How thick the blood is, quickly: for what the pool mirrors. Two bytes blend like one number.
+float thick(vec2 p) { return two_bytes(cells(p / u_film.x - 0.5)) * u_film.y; }
+
+vec4 wall(vec2 p) {
+    vec2 at = p / u_film.x - 0.5;
+    vec4 c = vec4(0.0);
+    if (texelFetch(u_wall, clamp(ivec2(round(at)), ivec2(0), textureSize(u_wall, 0) - 1), 0).b == 0.0) return c;
+    vec3 s = smooth_sheet(u_wall, at) * u_film.y;
+    vec2 q = vec2(p.x, p.y + u_film.z);
+
+    // What has dried on, gone first where the wall is smooth.
+    float dried = smoothstep(0.22, 0.70, cells(at).a + 0.30 * (noise(q * vec2(0.20, 0.06)) - 0.5));
+    over(c, vec3(0.036, 0.0009, 0.0013), dried * 0.9);
+
+    const float EDGE = 0.33, FLAT = 2.9;
+    float body = (s.x - EDGE) / (FLAT - EDGE);
+    float wet = smoothstep(-0.012, 0.030, body);
+    if (wet > 0.0) {
+        float full = clamp(body, 0.006, 1.0);
+        float high = sqrt(full * (2.0 - full));
+        vec2 slope = s.yz / u_film.x / (FLAT - EDGE) * (1.06 - full) / high * 8.5;
+        slope += s.yz / u_film.x * 0.14;
+        slope += (vec2(noise(q * vec2(0.060, 0.020)), noise(q * vec2(0.045, 0.034) + 9.0)) - 0.5) * 0.30 * smoothstep(0.2, 0.9, body);
+        over(c, lit(tilted(slope), 0.12 + 1.15 * high, vec3(0.003)), wet);
+    }
+    return c;
+}
+
+// Where the pool meets the wall. It climbs a little wherever a run comes in.
+float shore(float x) {
+    float y = u_foot.x + 1.2 * sin(x * 0.013 + u_time * 0.5) + 0.7 * sin(x * 0.041 - u_time * 0.9);
+    return y - 7.0 * smoothstep(0.3, 2.2, thick(vec2(x, u_foot.x - 5.0)));
+}
+vec4 mirrored(vec2 p) { return vec4(0.30, 0.008, 0.011, smoothstep(0.35, 1.1, thick(p))); }
+
+vec3 foot(vec2 p) {
+    vec2 q = vec2(p.x, p.y - u_foot.x);
+    float k = clamp(q.y / u_foot.y, 0.0, 1.0);
+    vec2 slope = rings(q), sway = heave(q, k);
+    vec2 see = vec2(p.x, u_foot.x - q.y * 1.25) + stir(sway, slope);
+    vec4 up = mirrored(see) * 0.5 + mirrored(see + vec2(2.5, -7.0)) * 0.25 + mirrored(see + vec2(-3.5, 9.0)) * 0.25;
+    return pool_top(q, k, sway, slope, up);
+}
+
+void main() {
+    vec2 p = here();
+    float edge = p.y > u_foot.x - 12.0 ? shore(p.x) : 1e6;
+    vec4 c = p.y < edge + 1.0 ? wall(p) : vec4(0.0);
+    float deep = inside(edge - p.y);
+    if (deep > 0.0) over(c, foot(p), deep);
+    o = vec4(shown(c.rgb / max(c.a, 0.001)) * c.a, c.a);
+}"

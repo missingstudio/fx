@@ -1,0 +1,45 @@
+/// Every number the page prints, in one place. README.md says how each one was measured.
+namespace flood
+
+/// The fx release that all of these describe.
+pub const VERSION: str = "0.0.21"
+
+/// One of the four binaries fx ships, next to Node's own binary for the same machine.
+@derive(Copy, Eq, Show)
+pub struct Build {
+    pub name: view str
+    /// Bytes of the unpacked `fx` binary.
+    pub fx: u64
+    /// Bytes of `bin/node` in Node 24.24.0.
+    pub node: u64
+}
+
+pub const BUILDS: u8 = 4u8
+
+pub fn build(i: u8) -> Build {
+    match i {
+        0u8 => Build { name: "macos arm64", fx: 7907168u64, node: 122846176u64 },
+        1u8 => Build { name: "linux arm64", fx: 15596672u64, node: 123456600u64 },
+        2u8 => Build { name: "linux x86_64", fx: 18405032u64, node: 126954960u64 },
+        _ => Build { name: "macos x86_64", fx: 18838304u64, node: 126295280u64 },
+    }
+}
+
+/// Bytes of one 1920 by 1080 frame at four bytes a pixel.
+pub const FRAME_BYTES: u64 = 8294400u64
+
+/// Median milliseconds from spawn to exit, over 150 interleaved runs on a 4-core Linux machine.
+pub const MS_HELP: f32 = 0.88
+pub const MS_STATUS: f32 = 1.47
+pub const MS_PYTHON: f32 = 9.70
+pub const MS_NODE: f32 = 17.75
+/// fx's own CI fails a change that makes a benchmarked command slower than this.
+pub const MS_BUDGET: f32 = 2.0
+/// One frame of a 60 Hz screen.
+pub const MS_FRAME: f32 = 16.67
+
+/// Bytes of each form fx ships in beside the command line: libfx's core for browsers, and its
+/// native addon for Node.js on Apple silicon.
+pub const WASM_BYTES: u64 = 2182377u64
+pub const ADDON_BYTES: u64 = 5172912u64
+

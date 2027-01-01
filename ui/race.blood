@@ -1,0 +1,183 @@
+/// How long it takes to start, do next to nothing, and stop: fx against two things you already wait
+/// for. All four runs of blood move at the same speed, so how far they get is how long they took.
+namespace flood
+
+/// Milliseconds from one side of the canvas to the other, and milliseconds of race in a second.
+priv const SPAN_MS: f32 = 18.6
+priv const SLOW: f32 = 4.0
+priv const LANES: u64 = 4u64
+/// Where the first lane's middle is, and how far it is to the next, in pixels.
+priv const LANE_TOP: f32 = 47.0
+priv const LANE_GAP: f32 = 74.0
+
+@derive(Copy)
+pub enum RaceMsg {
+    Stage(StageMsg)
+    Again
+}
+
+@derive(Copy, Default)
+pub struct Race {
+    priv stage: Stage
+    /// Milliseconds since the start. It waits below zero for a moment first.
+    pub clock: f32 = -2.6
+}
+
+pub fn race_app() -> web.App<Race, RaceMsg> {
+    web.App.new("race", race_draw, race_on).listen(race_listen).on_mount(race_mount)
+}
+
+priv fn race_mount(mut s: Race, env: web.Env, mut _c: web.Cmds<RaceMsg>) { s.stage.mount(env) }
+
+priv fn race_listen(s: Race, mut sub: web.Subs<RaceMsg>) {
+    sub.scope("stage", { move m => .Stage(m) }) { sub => s.stage.listen(mut sub) }
+}
+
+priv fn lane(i: u64) -> (view str, f32) {
+    match i {
+        0u64 => ("fx help", MS_HELP),
+        1u64 => ("fx status --json", MS_STATUS),
+        2u64 => ("python3 -c pass", MS_PYTHON),
+        _ => ("node -e 0", MS_NODE),
+    }
+}
+
+priv fn race_draw(s: Race, mut v: web.View<RaceMsg>) {
+    // On the server, and for anybody without the canvas, the race is already over.
+    let now = if s.stage.loaded { std.f32.max(s.clock, 0.0) } else { SPAN_MS }
+    v.div(key: "race", class: "race") { v =>
+        s.stage.canvas(mut v, "race")
+        for i in 0..LANES {
+            let (name, ms) = lane(i)
+            let key = "l${i}"
+            // For browsers that can't draw the blood: how far this one gets.
+            let part = "--part:${two(ms / SPAN_MS * 100.0)}%"
+            v.p(key: key, class: "race__lane") { v =>
+                v.attr("style", part)
+                if now >= ms { v.class("is-done") }
+                v.cls_text("span", "race__name", name)
+                v.text(" ")
+                v.cls("span", "race__ms") { v => v.text("${two(std.f32.min(now, ms))} ms") }
+            }
+        }
+        race_mark(mut v, "race__mark--limit", MS_BUDGET, "2 ms, the most fx's ci allows")
+        v.text(" ")
+        race_mark(mut v, "race__mark--frame", MS_FRAME, "one 60 Hz frame")
+    }
+    v.p(key: "again", class: "after moving") { v =>
+        v.button("go", "run it again", .Again, class: "link")
+        v.text(" at 1/250 of full speed.")
+    }
+}
+
+/// A line down all four lanes at `ms`, and what it stands for.
+priv fn race_mark(mut v: web.View<RaceMsg>, class: str, ms: f32, text: str) {
+    let at = "--at:${two(ms / SPAN_MS * 100.0)}%"
+    v.cls("span", "race__mark") { v =>
+        v.class(class)
+        v.attr("style", at)
+        v.text(text)
+    }
+}
+
+priv fn race_on(mut s: Race, move msg: RaceMsg, mut c: web.Cmds<RaceMsg>) {
+    match msg {
+        .Stage(m) => {
+            if s.stage.take(m) is .Some(dt) {
+                let was = s.clock
+                if s.stage.calm { s.clock = 30.0; s.stage.due = false } else { s.clock += dt * SLOW }
+                c.gpu("#race", s.paint())
+                // The numbers only need drawing while one of them is moving.
+                if s.stage.loaded && (s.clock < 0.0 || was > MS_NODE) { c.skip_draw() }
+                s.stage.loaded = true
+            }
+        },
+        .Again => { if !s.stage.calm { s.clock = -0.6 }; s.stage.wake() },
+    }
+}
+
+priv fn Race.paint(s: Race) -> Vec<u8> {
+    let g = web.GpuBuffer.new()
+    if !s.stage.loaded { g.create_frag_program(1u32, "${GLSL_FRAG}${GLSL_KIT}${GLSL_GORE}${RACE_FRAG}") }
+    s.stage.begin(mut g, 1u32)
+    g.set_blend(web.GPU_BLEND_NONE)
+    let (a, b, d, e) = (s.at(0u64), s.at(1u64), s.at(2u64), s.at(3u64))
+    g.uniform_4f("u_far", a, b, d, e)
+    // Seconds since each one finished, for the drip that follows.
+    g.uniform_4f("u_done", s.past(0u64), s.past(1u64), s.past(2u64), s.past(3u64))
+    g.uniform_2f("u_lane", LANE_TOP, LANE_GAP)
+    g.draw_fullscreen()
+    g.to_vec()
+}
+
+/// Pixels lane `i` has run.
+priv fn Race.at(s: Race, i: u64) -> f32 {
+    let (_, ms) = lane(i)
+    std.f32.clamp(s.clock, 0.0, ms) / SPAN_MS * s.stage.w
+}
+
+priv fn Race.past(s: Race, i: u64) -> f32 {
+    let (_, ms) = lane(i)
+    std.f32.max(s.clock - ms, 0.0) / SLOW
+}
+
+priv const RACE_FRAG: str = r"
+uniform vec4 u_far, u_done;
+uniform vec2 u_lane;
+
+float meet(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+// One run of blood along a lane, from the left edge to `far`, with a drip once it has stopped.
+float lane(vec2 p, int i) {
+    float far = u_far[i], past = u_done[i], n = float(i);
+    if (far <= 0.0) return 1e3;
+    float y = u_lane.x + u_lane.y * n;
+    float along = far - p.x;
+    float wide = 6.6 + 2.2 * (noise(p.x * 0.030 + n * 7.0) - 0.5) + 1.8 * (noise(p.x * 0.07 - u_time * 1.1 + n * 3.0) - 0.5);
+    float mid = y + 1.4 * sin(p.x * 0.019 + n * 2.0);
+    float d = along > 0.0 ? abs(p.y - mid) - wide : length(vec2(along, p.y - mid)) - wide;
+    d = meet(d, length(vec2(along * 0.9 - 3.0, p.y - mid - 0.6)) - 9.2, 9.0);
+    // It sags where it stopped, and here and there along the way.
+    for (float k = 0.0; k < 4.0; k++) {
+        float at = k < 0.5 ? far - 4.0 : far * (0.12 + 0.78 * hash(k * 3.1 + n * 5.0));
+        float late = k < 0.5 ? 0.0 : 0.5 + 1.6 * hash(k + n);
+        float want = k < 0.5 ? 19.0 : 5.0 + 13.0 * hash(k * 9.0 + n);
+        if (k > 0.5 && far < 110.0) break;
+        float longest = want * (1.0 - exp(-max(past - late, 0.0) * 0.9));
+        if (longest < 0.5) continue;
+        float down = p.y - mid;
+        float thin = 2.1 + 1.0 * smoothstep(12.0, 0.0, down);
+        float drip = max(abs(p.x - at) - thin, max(-down, down - longest - 3.0));
+        drip = meet(drip, length(vec2(p.x - at, (down - longest - 3.0) * (down < longest + 3.0 ? 0.7 : 1.0))) - 3.4, 4.0);
+        d = meet(d, drip, 8.0);
+    }
+    return d;
+}
+
+void main() {
+    vec2 p = here();
+    vec4 c = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        float y = abs(p.y - u_lane.x - u_lane.y * float(i));
+        over(c, vec3(0.055, 0.028, 0.029), hatch(p, 7.0, 0.14) * inside(y - 8.0));
+    }
+
+    int i = int(clamp(floor((p.y - u_lane.x + u_lane.y * 0.32) / u_lane.y), 0.0, 3.0));
+    float d = lane(p, i);
+    float wet = inside(d);
+    if (wet > 0.0) {
+        const float E = 0.75;
+        vec2 away = vec2(lane(p + vec2(E, 0.0), i) - lane(p - vec2(E, 0.0), i), lane(p + vec2(0.0, E), i) - lane(p - vec2(0.0, E), i)) / (2.0 * E);
+        float full = clamp(-d / 7.6, 0.004, 1.0);
+        float high = sqrt(full * (2.0 - full));
+        vec2 slope = -away * (1.02 - full) / high * 1.1;
+        slope += (vec2(noise(p * vec2(0.022, 0.14) + vec2(-u_time * 0.5, 0.0)), noise(p * vec2(0.05, 0.10) + 9.0)) - 0.5) * 0.5 * smoothstep(0.2, 0.9, full);
+        vec3 blood = lit(tilted(slope), 0.14 + 1.15 * high, vec3(0.004));
+        // fx runs fresh. The others are old blood.
+        if (i > 1) blood = blood * vec3(0.30, 0.42, 0.42) + vec3(0.008, 0.005, 0.005);
+        over(c, blood, wet);
+    }
+    o = vec4(shown(c.rgb / max(c.a, 0.001)) * c.a, c.a);
+}"

@@ -1,0 +1,43 @@
+/* What stands in for the canvases where there's no WebGL or no JavaScript: flat pictures of the same
+   things. `--bare` is 1 there and 0 everywhere else. */
+html { --bare: 0; }
+html:has([data-bw-gpu="none"]) { --bare: 1; }
+@media (scripting: none) { html { --bare: 1; } }
+
+.scene.is-live .scene__mark { opacity: var(--bare); }
+.scene::before, .foot::before, .tank::before, .tank__fx::before, .race__lane::before, .well::before {
+  content: "";
+  position: absolute;
+  opacity: var(--bare);
+  pointer-events: none;
+}
+.scene::before { left: 0; right: 0; top: calc(var(--shore) - 32px); bottom: 34px; background: linear-gradient(#41060a, #7d0d15); }
+.foot::before { inset: 0; z-index: -1; background: linear-gradient(#41060a, #7d0d15); }
+
+.tank::before { inset: 34px 0 0; border: solid var(--dim); border-width: 1px 1px 2px; border-top: 1px dashed var(--dim); background: repeating-linear-gradient(135deg, #2c2122 0 1px, #1b1516 1px 8px); }
+/* From just under fx's label down past the floor, where the tank cuts it off. */
+.tank { overflow: hidden; }
+.tank__fx::before { left: -17px; right: -17px; top: calc(100% + 10px); height: 330px; background: linear-gradient(#b3101c, #6d0b12 90px); }
+
+.race__lane::before { left: 0; top: 40px; width: var(--part); height: 15px; border-radius: 0 8px 8px 0; background: linear-gradient(#a30c17, #e01a28 30%, #8d0a14 75%, #5a070c); }
+.race__lane:nth-of-type(n + 3)::before { background: linear-gradient(#3a1216, #57191e 30%, #2b0d10); }
+
+.well::before { inset: 30px 0 58px; border: solid var(--dim); border-width: 0 1px 2px; background: linear-gradient(to top, #2a0c0f 20%, #5a070c 20% 61%, #b3101c 62%, #1b1516 62%); }
+
+/* The run down the edge can't be drawn, so the browser's own scrollbar does its job. */
+html:has([data-bw-gpu="none"]) .gauge { display: none; }
+html[data-gauge="live"]:has([data-bw-gpu="none"]) { scrollbar-width: auto; }
+html[data-gauge="live"]:has([data-bw-gpu="none"])::-webkit-scrollbar { display: block; }
+
+/* Words about a picture that moves, where it doesn't. */
+@media (scripting: none), (prefers-reduced-motion: reduce) { .moving { display: none; } }
+html:has([data-bw-gpu="none"]) .moving { display: none; }
+
+/* Nothing can switch these tabs, and every one of them says something by itself. */
+@media (scripting: none) {
+  .install .tabs, #anywhere .tabs, .copy, .after:has(.link) { display: none; }
+  /* The others still say which one you're looking at. */
+  .tab:is([aria-selected="false"], [aria-pressed="false"]) { display: none; }
+  .hero { min-height: max(100svh, 980px); }
+  .install .panel[hidden], #anywhere .panel[hidden] { display: block; }
+}

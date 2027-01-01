@@ -1,0 +1,112 @@
+/// What's left in your terminal after you quit. fx prints into the scrollback like any other command.
+/// A full-screen program draws on the alternate screen, and the terminal throws that away.
+namespace flood
+
+@derive(Copy)
+pub enum TermMsg {
+    Show(u8)
+    Quit
+    Start
+}
+
+@derive(Copy, Default)
+pub struct Term {
+    /// 0 is fx, 1 is an agent that takes over the screen.
+    pub which: u8 = 0u8
+    pub quit: bool = false
+}
+
+pub fn term_app() -> web.App<Term, TermMsg> { web.App.new("term", term_draw, term_on) }
+
+priv fn term_on(mut s: Term, move msg: TermMsg, mut _c: web.Cmds<TermMsg>) {
+    match msg {
+        .Show(i) => { s.which = i; s.quit = false },
+        .Quit => s.quit = true,
+        .Start => s.quit = false,
+    }
+}
+
+priv fn term_draw(s: Term, mut v: web.View<TermMsg>) {
+    let fx = s.which == 0u8
+    v.cls("div", "tabs") { v =>
+        v.attr("role", "group")
+        v.attr("aria-label", "kind of agent")
+        term_tab(mut v, 0u8, "fx", fx)
+        term_tab(mut v, 1u8, "a full-screen agent", !fx)
+    }
+    v.div(key: "term", class: "term") { v =>
+        if !fx && !s.quit { v.class("is-over") }
+        if s.quit { v.class("is-quit") }
+        v.el("pre", key: "screen", class: "term__screen") { v =>
+            v.attr("tabindex", "0")
+            v.attr("aria-label", "terminal")
+            prompt(mut v, "0", if fx { "fx" } else { "agent" })
+            if fx || !s.quit { session(mut v, fx) }
+            if s.quit { prompt(mut v, "1", "") } else { waiting(mut v, fx) }
+        }
+    }
+    v.p(key: "after", class: "after") { v =>
+        if s.quit { v.button("go", "start it again", .Start, class: "link") } else { v.button("go", "quit it", .Quit, class: "link") }
+        v.text(match (fx, s.quit) {
+            (true, false) => " and see what's left.",
+            (true, true) => ". every line is still there, in your own terminal's history.",
+            (false, false) => " and see what's left. it's on the alternate screen, like vim.",
+            (false, true) => ". the terminal put back what was there before, and the session is gone.",
+        })
+    }
+}
+
+priv fn term_tab(mut v: web.View<TermMsg>, i: u8, name: str, on: bool) {
+    let key = "t${i}"
+    v.el("button", key: key, class: "tab") { v =>
+        v.attr("type", "button")
+        v.attr("aria-pressed", if on { "true" } else { "false" })
+        v.on_click(.Show(i))
+        v.text(name)
+    }
+}
+
+/// One line of terminal. Lines are blocks, so selecting and copying them works.
+priv fn line(mut v: web.View<TermMsg>, key: str, class: str, text: str) {
+    v.el("span", key: key, class: "line") { v =>
+        v.class(class)
+        v.text(text)
+        v.text("\n")
+    }
+}
+
+priv fn prompt(mut v: web.View<TermMsg>, n: str, command: str) {
+    let key = "p${n}"
+    v.el("span", key: key, class: "line") { v =>
+        v.cls_text("span", "term__dir", "~/app $ ")
+        v.cls_text("span", "term__typed", command)
+        if command == "" { v.cls("i", "term__cursor") { _ => } }
+        v.text("\n")
+    }
+}
+
+/// A session with one job in it. The rows are worded the way fx words them.
+priv fn session(mut v: web.View<TermMsg>, fx: bool) {
+    if fx { line(mut v, "s0", "term__dim", "fx v${VERSION} · Run /help for commands") } else { line(mut v, "s0", "term__dim", "agent") }
+    line(mut v, "s1", "", "")
+    line(mut v, "s2", "term__you", "┃ why won't it build on linux?")
+    line(mut v, "s3", "", "")
+    line(mut v, "s4", "", "● Edited a file, ran a command, read a file ✓")
+    line(mut v, "s5", "term__dim", "├ Read src/net.zig")
+    line(mut v, "s6", "term__dim", "├ Edited src/net.zig +3/-1")
+    line(mut v, "s7", "term__dim", "└ Ran zig ✓")
+    line(mut v, "s8", "", "line 41 set a socket option only macos has. it picks one by target now,")
+    line(mut v, "s9", "", "and both builds pass.")
+    line(mut v, "s10", "", "")
+    line(mut v, "s11", "term__dim", "  12s (↑34 ↓433)")
+    line(mut v, "s12", "", "")
+}
+
+priv fn waiting(mut v: web.View<TermMsg>, fx: bool) {
+    v.el("span", key: "w", class: "line term__you") { v =>
+        v.text("┃ ")
+        v.cls("i", "term__cursor") { _ => }
+        v.text("\n")
+    }
+    line(mut v, "w1", "term__dim", if fx { "  auto" } else { "  ready" })
+}

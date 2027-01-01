@@ -1,0 +1,37 @@
+/// How blood looks: dark where it's deep, bright red where it's thin, and wet enough to show the
+/// lamps in the room. Every canvas on the page lights its blood with this.
+namespace flood
+
+/// `lit(n, deep, back)` is the light from blood with the surface normal `n`, `deep` units thick,
+/// over something of colour `back`. Everything is linear light; `shown` turns it into a colour.
+///
+/// Blood takes green and blue out of light within a fraction of a unit and lets red through much
+/// further, so a smear on bone is bright, a run is red and a pool is nearly black.
+pub const GLSL_GORE: str = r"
+float band(float x, float middle, float wide, float soft) {
+    return smoothstep(wide + soft, wide - soft, abs(x - middle));
+}
+// What the blood mirrors: a tall lamp on the left, a narrow red one on the right, a dim ceiling.
+vec3 room(vec3 r) {
+    float key = band(r.x, -0.44, 0.15, 0.05) * band(r.y, 0.44, 0.33, 0.07);
+    float rim = band(r.x, 0.72, 0.05, 0.05) * band(r.y, 0.06, 0.46, 0.14);
+    float up = smoothstep(0.35, 1.0, r.y);
+    return vec3(1.0, 0.93, 0.90) * key * 9.5 + vec3(1.0, 0.10, 0.08) * (rim * 2.4 + up * 0.8);
+}
+vec3 lit(vec3 n, float deep, vec3 back) {
+    vec3 r = vec3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
+    float slant = 1.0 - clamp(n.z, 0.0, 1.0);
+    float mirror = 0.042 + 0.55 * slant * slant * slant * slant;
+    vec3 left_over = exp(-vec3(1.05, 12.5, 10.5) * deep);
+    float thin = exp(-1.55 * deep);
+    vec3 own = (vec3(0.072, 0.0004, 0.0012) + vec3(0.66, 0.0060, 0.0095) * thin) * (1.0 - exp(-3.2 * deep));
+    float lamp = max(dot(n, vec3(-0.437, 0.631, 0.641)), 0.0);
+    vec3 c = back * left_over + own * (0.20 + 1.05 * lamp);
+    c += min(room(r) * mirror, vec3(0.70));
+    // A point of light on every bulge.
+    float spark = max(dot(n, normalize(vec3(-0.30, 0.47, 1.34))), 0.0);
+    return c + vec3(1.0, 0.93, 0.91) * pow(spark, 420.0) * 0.85 + vec3(1.0, 0.12, 0.10) * pow(spark, 30.0) * 0.035;
+}
+// The normal of a surface that rises by `slope` pixels for each pixel right and down.
+vec3 tilted(vec2 slope) { return normalize(vec3(-slope.x, slope.y, 1.0)); }
+"

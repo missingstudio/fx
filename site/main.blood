@@ -1,0 +1,62 @@
+/// Writes the site into `target/dist`, or the first argument.
+namespace flood.site
+
+/// Where the page lives. Canonical links and the social card need an absolute address, so set
+/// `FLOOD_ORIGIN` when it's deployed somewhere else.
+priv const ORIGIN: str = "https://fx.missing.studio"
+
+priv fn build(out_dir: str, wasm_dir: str, origin: str)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let site = web.build.Site.new(out_dir)
+    site.clean = true
+    site.origin = origin.clone()
+    site.public_dir = "public"
+    // Without this the text would flash in another font on every visit, while the browser asks again.
+    site.header("/fonts/*", "Cache-Control", "public, max-age=2592000")
+    let css = site.add_css_bundle("site.css", ["site/css/base.css", "site/css/hero.css", "site/css/sections.css", "site/css/still.css"])?
+    let wasm = site.add_asset("flood.wasm", "${wasm_dir}/flood.wasm")?
+    let gpu = site.add_asset("blood-gpu.min.js", "vendor/blood-gpu.min.js")?
+    let canonical = site.canonical("/")
+    site.add_raw("favicon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-900 -900 17400 17400\"><path fill=\"#e0202c\" d=\"${flood.MARK}\"/></svg>\n")
+    let about = "One binary for your terminal: ${flood.mib(flood.build(0u8).fx)} MiB on Apple silicon, no runtime to install, no service in the background, and any model you like."
+    let head = web.Head {
+        title: "fx: a tiny, open, native coding agent",
+        description: about,
+        canonical,
+        styles: [css.clone()],
+        preload_fonts: ["/fonts/geist-mono.woff2", "/fonts/geist-mono-italic.woff2"],
+        color_scheme: "dark",
+        theme_color: "#0a090a",
+        icons: web.Icons { svg: "/favicon.svg", apple: "/touch.png" },
+        social: web.Social {
+            card: .LargeImage,
+            site_name: "fx",
+            image: site.canonical("/card.jpg"),
+            image_width: 1200u32,
+            image_height: 630u32,
+            image_alt: "The fx mark standing in a pool of blood, with more pouring over it.",
+        },
+        // Islands drop GPU commands until this has run, so it comes before the boot script.
+        more: [web.Head.Tag.script(gpu)],
+    }
+    site.add_page("/", head) { v => page(mut v, wasm) }
+    std.sys.Stdio.write_out(site.build()?.format_table())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let out_dir = if args.len() > 0u64 { args[0u64].clone() } else { "target/dist" }
+        let wasm_dir = std.sys.Env.var_non_empty("BW_ISLANDS_DIR") ?? "target"
+        let origin = std.sys.Env.var_non_empty("FLOOD_ORIGIN") ?? ORIGIN.clone()
+        let ok = try { build(out_dir, wasm_dir, origin)?; true } catch {
+            e => {
+                std.sys.Stdio.eprintln("site build failed: ${e}")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

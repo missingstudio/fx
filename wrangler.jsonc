@@ -1,0 +1,12 @@
+// Puts target/dist on Cloudflare as plain files. There's no Worker code, so requests are free.
+// The caching rules are in target/dist/_headers, which the build writes.
+{
+  "name": "fx-missing-studio",
+  "compatibility_date": "2026-12-31",
+  "assets": { "directory": "./target/dist" },
+  // Cloudflare makes the DNS record and the certificate for this.
+  "routes": [{ "pattern": "fx.missing.studio", "custom_domain": true }],
+  // Only that address. No copy on workers.dev.
+  "workers_dev": false,
+  "preview_urls": false
+}
