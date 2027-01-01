@@ -127,7 +127,7 @@ priv fn draw_end(mut v: web.View<()>) {
                 nav_link(mut v, "https://vercel.com/labs", "vercel labs")
             }
             v.p(class: "foot__note") { v =>
-                v.text("this page is written in ")
+                v.text("an unofficial page, written in ")
                 v.link("https://blood-lang.org", class: "foot__blood") { v => v.text("blood") }
                 v.text(".")
             }
