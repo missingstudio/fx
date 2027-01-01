@@ -3,7 +3,7 @@
 ///
 /// The wall can be much longer than the screen. Beads only live near the part that's being looked
 /// at; what they leave behind stays for the whole length.
-namespace flood
+namespace fx
 
 /// Pixels to a cell of the trail.
 pub const WALL_CELL: f32 = 4.0

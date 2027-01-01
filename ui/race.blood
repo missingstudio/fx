@@ -1,6 +1,6 @@
 /// How long it takes to start, do next to nothing, and stop: fx against two things you already wait
 /// for. All four runs of blood move at the same speed, so how far they get is how long they took.
-namespace flood
+namespace fx
 
 /// Milliseconds from one side of the canvas to the other, and milliseconds of race in a second.
 priv const SPAN_MS: f32 = 18.6

@@ -1,7 +1,7 @@
 /// What fx does when a session gets long, with the sums it really does. The well is the model's
 /// window. Talk fills it, and at the line fx compacts the old part: the window drains, and the
 /// originals go to disk.
-namespace flood
+namespace fx
 
 /// Thousands of tokens in the window, and those that never leave it: instructions and tools. Both
 /// are the example in fx's docs.

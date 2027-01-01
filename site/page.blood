@@ -1,5 +1,5 @@
 /// The page: its head, its sections in order, and its foot.
-namespace flood.site
+namespace fx.site
 
 priv const INSTALL: str = "curl -fsSL https://fx.sh/setup.sh | bash"
 priv const AGENT: str = "Install fx from https://fx.sh and read https://fx.sh/llms.txt"
@@ -11,7 +11,7 @@ priv fn page(mut v: web.View<()>, wasm: str) {
     v.main(class: "page") { v =>
         draw_hero(mut v, wasm)
         v.cls("div", "below") { v =>
-            v.mount(flood.flow_app(), src: wasm, class: "flow")
+            v.mount(fx.flow_app(), src: wasm, class: "flow")
             // The lip of the pool above is the first thing that drips.
             v.cls("i", "spring lip") { _ => }
             tiny(mut v, wasm)
@@ -23,16 +23,16 @@ priv fn page(mut v: web.View<()>, wasm: str) {
             models(mut v)
             draw_end(mut v)
         }
-        v.mount(flood.gauge_app(), src: wasm, class: "gauge-island")
+        v.mount(fx.gauge_app(), src: wasm, class: "gauge-island")
     }
 }
 
 priv fn draw_hero(mut v: web.View<()>, wasm: str) {
     v.section(class: "hero", id: "top") { v =>
-        v.mount(flood.hero_app(), src: wasm, class: "hero__blood")
+        v.mount(fx.hero_app(), src: wasm, class: "hero__blood")
         v.cls("div", "hero__copy wrap") { v =>
             v.header(class: "bar") { v =>
-                v.link("https://fx.sh", class: "bar__mark", label: "fx home") { v => flood.draw_mark(mut v, "logo") }
+                v.link("https://fx.sh", class: "bar__mark", label: "fx home") { v => fx.draw_mark(mut v, "logo") }
                 v.nav(class: "bar__nav", label: "fx.sh") { v =>
                     nav_link(mut v, "https://fx.sh/docs", "docs")
                     nav_link(mut v, "https://fx.sh/docs/using-fx/cli", "cli")
@@ -43,7 +43,7 @@ priv fn draw_hero(mut v: web.View<()>, wasm: str) {
             }
             v.cls("div", "hero__text") { v =>
                 v.h1(class: "lead") { v =>
-                    fx(mut v)
+                    wordmark(mut v)
                     v.text(" is a ")
                     stamp(mut v, "tiny", "#tiny")
                     v.text(", open, ")
@@ -110,7 +110,7 @@ priv fn draw_end(mut v: web.View<()>) {
             v.cls("div", "end__text") { v =>
                 v.attr("data-dry", "")
                 v.h2(class: "title") { v => v.text("that's all of it.") }
-                v.p { v => v.text("${flood.mib_text(flood.build(0u8).fx)} on apple silicon, and one line to get it.") }
+                v.p { v => v.text("${fx.mib_text(fx.build(0u8).fx)} on apple silicon, and one line to get it.") }
                 install(mut v, "again")
             }
         }

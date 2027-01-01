@@ -1,5 +1,5 @@
 /// A grid of numbers over a piece of the page, and how the shaders read it smoothly.
-namespace flood
+namespace fx
 
 pub struct Sheet {
     pub w: u32

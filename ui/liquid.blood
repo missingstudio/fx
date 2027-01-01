@@ -3,7 +3,7 @@
 ///
 /// The method is double density relaxation, from Clavet, Beaudoin and Poulin, "Particle-based
 /// Viscoelastic Fluid Simulation" (2005), with both sides of a pair moved at once.
-namespace flood
+namespace fx
 
 pub const MOST_BEADS: u64 = 2200u64
 

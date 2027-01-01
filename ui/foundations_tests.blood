@@ -1,5 +1,5 @@
 /// Tests for formatting, the mark's distance field and the water surface.
-namespace flood
+namespace fx
 
 test "numbers print the way the page shows them" {
     assert two(0.88) == "0.88"

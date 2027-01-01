@@ -1,5 +1,5 @@
 /// Blood in a glass seen from the side: what the tank and the reservoir share.
-namespace flood
+namespace fx
 
 /// Something falling into a vessel. A size of 0 is nothing.
 @derive(Copy, Default)

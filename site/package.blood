@@ -1,11 +1,11 @@
 /// Writes the static site: one page, its stylesheet, fonts and the islands' Wasm module.
 Package {
-    name: "flood.site"
+    name: "fx.site"
     src: "."
-    entry: "flood.site.main"
+    entry: "fx.site.main"
     caps: [.Env, .Fs, .Stdio]
     deps: [
-        Dep { name: "flood" }
+        Dep { name: "fx" }
         Dep {
             name: "web"
             source: .Git {

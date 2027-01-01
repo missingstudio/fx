@@ -1,8 +1,8 @@
-# flood
+# fx
 
-A one-page site for [fx](https://fx.sh), Vercel Labs' tiny coding agent. The page is flooded with
-blood: it pours over the mark, runs down the wall around the text, and collects in a pool at the foot.
-The scrollbar is a run of blood too.
+A one-page site for [fx](https://fx.sh), Vercel Labs' tiny coding agent. Blood pours over the
+mark, runs down the wall around the text, and collects in a pool at the foot. The scrollbar is a run of
+blood too.
 
 Written in [Blood](https://blood-lang.org) with [blood-web](https://github.com/anomalyco/blood-web).
 No JavaScript was written for it.
@@ -18,7 +18,7 @@ blood test && blood check && blood lint
 ```
 
 Canonical links and the social card need an absolute address. It's `https://fx.missing.studio` unless you
-build with `FLOOD_ORIGIN=https://somewhere.else`.
+build with `FX_ORIGIN=https://somewhere.else`.
 
 ## Put it online
 

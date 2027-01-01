@@ -1,6 +1,6 @@
 /// How blood looks: dark where it's deep, bright red where it's thin, and wet enough to show the
 /// lamps in the room. Every canvas on the page lights its blood with this.
-namespace flood
+namespace fx
 
 /// `lit(n, deep, back)` is the light from blood with the surface normal `n`, `deep` units thick,
 /// over something of colour `back`. Everything is linear light; `shown` turns it into a colour.

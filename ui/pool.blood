@@ -1,6 +1,6 @@
 /// A pool seen from a little above: rings spread on it, bounce off its ends and die out. There's one
 /// under the mark at the top of the page and one at the foot.
-namespace flood
+namespace fx
 
 pub struct Pool {
     pub w: u64

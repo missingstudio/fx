@@ -1,7 +1,7 @@
 /// The page's islands. Pure: no clock, network or disk, so the same code draws on the server and in
 /// the browser. `blood-web build` generates the Wasm entry from `mounts`.
 Package {
-    name: "flood"
+    name: "fx"
     src: "."
     caps: []
     deps: [

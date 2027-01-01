@@ -3,7 +3,7 @@
 /// It's one long wall with a window onto it. The canvas is taller than the screen and scrolls with
 /// the page, so text and blood never drift apart. When the reader gets near its edge it jumps ahead
 /// and is redrawn in the same frame.
-namespace flood
+namespace fx
 
 /// Pixels of canvas above and below the screen.
 priv const SPARE: f32 = 260.0

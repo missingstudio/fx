@@ -1,7 +1,7 @@
 /// The run of blood down the right edge that stands in for the scrollbar. Its tip is where you are,
 /// what has dripped off it collects at the bottom, and it reads out how much of fx you've been past.
 /// At the end of the page it runs into the pool there.
-namespace flood
+namespace fx
 
 /// Pixels across the canvas. It's wider than the strip, so the pool can spread.
 priv const GAUGE_W: f32 = 132.0

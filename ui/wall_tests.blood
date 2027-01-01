@@ -1,5 +1,5 @@
 /// Tests for the wall that blood runs down.
-namespace flood
+namespace fx
 
 /// A wall 240 pixels wide with one wound near the top, run for `steps` steps.
 priv fn bled(blocks: [Block], steps: u32) -> Wall {

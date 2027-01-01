@@ -4,7 +4,7 @@
 /// This is the lubrication view of a viscous film, cut down to what the eye needs: the flow through
 /// a cell grows with the cube of its thickness, and a dry wall holds the front back. Everything
 /// moves as an exchange between two cells, so blood is never made or lost on the way.
-namespace flood
+namespace fx
 
 pub struct Film {
     /// Cells across and down, and pixels for each.

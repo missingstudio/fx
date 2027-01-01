@@ -1,5 +1,5 @@
 /// Tests for the simulations: the film on the mark's face, the beads, and the pool.
-namespace flood
+namespace fx
 
 priv fn film_total(f: Film) -> f32 {
     let t: f32 = 0.0

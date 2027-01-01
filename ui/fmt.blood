@@ -1,6 +1,6 @@
 /// Number formatting. Everything goes through integers, which keeps the decimal conversion tables
 /// out of the Wasm module.
-namespace flood
+namespace fx
 
 /// `x` rounded to two decimals: `7.54`.
 pub fn two(x: f32) -> str {

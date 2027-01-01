@@ -1,6 +1,6 @@
 /// The top of the page: blood pours over the fx mark, runs down its face, and drips into the pool it
 /// stands in.
-namespace flood
+namespace fx
 
 priv const FIELD_N: u32 = 360u32
 priv const FIELD_ROOM: f32 = 8.0
@@ -19,10 +19,10 @@ priv const SIDE_X: f32 = 138.0
 priv const POUR_SPEED: f32 = 84.0
 /// The chance, each second, that a bead touching the mark ends up on its face.
 priv const SOAK: f32 = 0.55
-/// The flood moves in steps this long, however long a frame takes. A slow machine sees it run
+/// The blood moves in steps this long, however long a frame takes. A slow machine sees it run
 /// slowly, not burst.
 priv const TICK: f32 = 0.00833333
-/// For somebody who'd rather nothing moved: the steps of flood that have been before they see it, and
+/// For somebody who'd rather nothing moved: the steps that have gone by before they see it, and
 /// how many of them fit in a frame without holding the page up.
 priv const BEFORE: u32 = 660u32
 priv const AT_ONCE: u32 = 24u32
@@ -67,7 +67,7 @@ pub struct Hero {
     priv hand: Option<P>
     priv held: bool = false
     priv rng: u32 = 7u32
-    /// Seconds of flood so far, and those still to be worked off.
+    /// Seconds of pouring so far, and those still to be worked off.
     priv time: f32 = 0.0
     priv spare: f32 = 0.0
     priv turn: bool = false
@@ -236,7 +236,7 @@ priv fn Hero.brush(mut s: Hero, p: P, dx: f32, dy: f32) {
     }
 }
 
-/// Runs the flood on by `dt` seconds, in whole steps.
+/// Runs the blood on by `dt` seconds, in whole steps.
 priv fn Hero.move_on(mut s: Hero, dt: f32) {
     s.spare = std.f32.min(s.spare + dt, 4.0 * TICK)
     while s.spare >= TICK * 0.999 {

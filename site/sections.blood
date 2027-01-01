@@ -1,5 +1,5 @@
 /// One section for each thing fx does well: what it is on the left, something to try on the right.
-namespace flood.site
+namespace fx.site
 
 /// A section. `data-dry` keeps the blood that runs down the page off whatever has it.
 priv fn row(mut v: web.View<()>, id: str, title: str, say: (mut web.View<()>) -> (), show: (mut web.View<()>) -> ()) {
@@ -24,35 +24,35 @@ priv fn tiny(mut v: web.View<()>, wasm: str) {
     row(mut v, "tiny", "tiny", { v =>
         v.p { v =>
             v.text("the whole agent is one file: ")
-            stamp(mut v, "${flood.mib(flood.build(0u8).fx)} MiB")
+            stamp(mut v, "${fx.mib(fx.build(0u8).fx)} MiB")
             v.text(" on apple silicon. the tank is as big as node's binary. the blood in it is fx.")
         }
-        note(mut v, "one uncompressed 1080p frame is ${flood.mib_text(flood.FRAME_BYTES)}.")
-    }) { v => v.mount(flood.tank_app(), src: wasm, class: "exhibit") }
+        note(mut v, "one uncompressed 1080p frame is ${fx.mib_text(fx.FRAME_BYTES)}.")
+    }) { v => v.mount(fx.tank_app(), src: wasm, class: "exhibit") }
 }
 
 priv fn quick(mut v: web.View<()>, wasm: str) {
     row(mut v, "quick", "quick", { v =>
         v.p { v =>
-            fx(mut v)
+            wordmark(mut v)
             v.text(" can start, print its help and be gone in ")
-            stamp(mut v, "${flood.two(flood.MS_HELP)} ms")
+            stamp(mut v, "${fx.two(fx.MS_HELP)} ms")
             v.text(".")
             v.cls_text("span", "moving", " the race is slowed down 250 times, or you'd miss it.")
         }
         note(mut v, "median of 150 runs, spawn to exit, on a linux vm with 4\u{a0}cores.")
-    }) { v => v.mount(flood.race_app(), src: wasm, class: "exhibit") }
+    }) { v => v.mount(fx.race_app(), src: wasm, class: "exhibit") }
 }
 
 priv fn scrollback(mut v: web.View<()>, wasm: str) {
     row(mut v, "scrollback", "leaves a stain", { v =>
         v.p { v =>
-            fx(mut v)
+            wordmark(mut v)
             v.text(" prints into your normal ")
             stamp(mut v, "scrollback")
             v.text(". quit, and what it did is still there to read, select and search.")
         }
-    }) { v => v.mount(flood.term_app(), src: wasm, class: "exhibit", boot: .Visible) }
+    }) { v => v.mount(fx.term_app(), src: wasm, class: "exhibit", boot: .Visible) }
 }
 
 priv fn context(mut v: web.View<()>, wasm: str) {
@@ -67,7 +67,7 @@ priv fn context(mut v: web.View<()>, wasm: str) {
             v.text("the sums are fx's own.")
             v.cls_text("span", "moving", " hold the well to talk faster.")
         }
-    }) { v => v.mount(flood.well_app(), src: wasm, class: "exhibit") }
+    }) { v => v.mount(fx.well_app(), src: wasm, class: "exhibit") }
 }
 
 /// What each permission mode does with the same five things.
@@ -158,7 +158,7 @@ priv fn anywhere(mut v: web.View<()>) {
         }
         v.tab_panel("where", "library", class: "panel") { v =>
             command(mut v, "", "import { createFxAgent } from 'libfx'")
-            v.p(class: "after") { v => v.text("the same agent, in your process. ${flood.mib_text(flood.WASM_BYTES)} of webassembly, or a ${flood.mib_text(flood.ADDON_BYTES)} addon on apple silicon.") }
+            v.p(class: "after") { v => v.text("the same agent, in your process. ${fx.mib_text(fx.WASM_BYTES)} of webassembly, or a ${fx.mib_text(fx.ADDON_BYTES)} addon on apple silicon.") }
         }
     }
 }
@@ -181,7 +181,7 @@ priv fn models(mut v: web.View<()>) {
                 vein(mut v, "your own server", "fx provider local")
             }
             draw_veins(mut v)
-            flood.draw_mark(mut v, "veins__mark")
+            fx.draw_mark(mut v, "veins__mark")
         }
     }
 }

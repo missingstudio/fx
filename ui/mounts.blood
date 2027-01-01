@@ -1,5 +1,5 @@
 /// Every island on the page. `blood-web build` turns this into one Wasm module.
-namespace flood
+namespace fx
 
 pub fn mounts(mut m: web.Mounts) {
     m.mount_prod(hero_app())

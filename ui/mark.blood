@@ -1,5 +1,5 @@
 /// The fx mark: its outline, and a distance field of it for the shaders.
-namespace flood
+namespace fx
 
 /// The outline in hundredths of a unit, from the logo on fx.sh. The x stands on the line y = 12000
 /// and the f's tail hangs 3600 below it, which is why the page's waterline is there.

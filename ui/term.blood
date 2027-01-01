@@ -1,6 +1,6 @@
 /// What's left in your terminal after you quit. fx prints into the scrollback like any other command.
 /// A full-screen program draws on the alternate screen, and the terminal throws that away.
-namespace flood
+namespace fx
 
 @derive(Copy)
 pub enum TermMsg {

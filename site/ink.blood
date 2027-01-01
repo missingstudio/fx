@@ -1,5 +1,5 @@
 /// Marks the page makes in red: stamps behind words, and the wet end of a line.
-namespace flood.site
+namespace fx.site
 
 /// Pixels to a character at the size stamps are set.
 priv const CHAR_W: f32 = 9.0
@@ -72,7 +72,7 @@ priv fn tenths(x: f32) -> str {
 }
 
 /// `fx`, set the way its makers set it: an italic f against an upright x.
-pub fn fx(mut v: web.View<()>) {
+pub fn wordmark(mut v: web.View<()>) {
     v.cls("b", "fx") { v =>
         v.tag("i") { v => v.text("f") }
         v.text("x")

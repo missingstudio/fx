@@ -1,6 +1,6 @@
 /// How small fx is. The tank holds Node's own binary to the brim, and fx is the blood in it, to the
 /// same scale, for each machine fx is built for.
-namespace flood
+namespace fx
 
 /// Where the brim is, and how thick the glass floor is, in pixels.
 priv const BRIM: f32 = 34.0

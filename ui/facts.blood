@@ -1,5 +1,5 @@
 /// Every number the page prints, in one place. README.md says how each one was measured.
-namespace flood
+namespace fx
 
 /// The fx release that all of these describe.
 pub const VERSION: str = "0.0.21"

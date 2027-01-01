@@ -1,6 +1,6 @@
 /// What every island with a canvas shares: its size, whether anyone can see it, and the GLSL that
 /// gives the drawings one hand.
-namespace flood
+namespace fx
 
 @derive(Copy)
 pub enum StageMsg {

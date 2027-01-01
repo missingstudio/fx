@@ -1,5 +1,5 @@
 /// Tests for the exhibits: the sums behind them, and what they say.
-namespace flood
+namespace fx
 
 priv fn close(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) < by }
 

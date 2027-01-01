@@ -1,5 +1,5 @@
 /// A strip of water seen from the side.
-namespace flood
+namespace fx
 
 /// Heights along the strip, in CSS pixels, positive up. Waves travel both ways and die out.
 pub struct Surface {
