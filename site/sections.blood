@@ -194,6 +194,8 @@ priv const VEIN_ROW: u32 = 62u32
 priv fn draw_veins(mut v: web.View<()>) {
     v.el("svg", class: "veins__art", decorative: true) { v =>
         v.attr("viewBox", "0 0 190 ${VEINS * VEIN_ROW}")
+        // So it can be narrower than it's drawn, and still meet every row.
+        v.attr("preserveAspectRatio", "none")
         let heart = VEINS * VEIN_ROW / 2u32
         for i in 0..VEINS {
             let y = i * VEIN_ROW + VEIN_ROW / 2u32
